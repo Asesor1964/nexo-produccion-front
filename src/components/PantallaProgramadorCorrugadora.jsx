@@ -477,8 +477,40 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           const data = await res.json();
           alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
         } else if ((header.includes('planchas necesarias') || header.includes('corrugado')) && !header.includes('trazados')) {
+          const esMaestroPedidos = header.includes('bocas') && header.includes('cumpl.');
+
           const pendientesPayload = lineas.slice(1).map(l => {
             const c = l.split(';');
+            if (esMaestroPedidos) {
+              const cumpl = String(c[31] || '').toUpperCase().includes('VERDAD');
+              const anulado = String(c[32] || '').toUpperCase().includes('VERDAD');
+              if (cumpl || anulado) return null;
+
+              const cant = parseNumAR(c[20]);
+              const bocas = Math.max(1, parseNumAR(c[27]) || 1);
+              const planchas = Math.ceil(cant / bocas);
+
+              return {
+                numero_orden: parseInt(String(c[0] || '').replace(/\./g, ''), 10),
+                fecha_pedido: c[1]?.trim(),
+                fecha_entrega: c[2]?.trim(),
+                clave_material: String(c[9] || '').replace(/\s+/g, ' ').trim(),
+                ancho_pref_mm: parseNumAR(c[11]) || null,
+                codigo_producto: c[10]?.trim(),
+                cliente: c[5]?.trim(),
+                descripcion: c[13]?.trim(),
+                largo_mm: parseNumAR(c[17]),
+                ancho_mm: parseNumAR(c[18]),
+                cant_pedido: cant,
+                cajas: cant,
+                planchas_necesarias: planchas,
+                pendiente: planchas,
+                m2_pendientes: parseNumAR(c[22]),
+                primer_pedido: String(c[16] || '').toUpperCase().includes('VERDAD'),
+                progr_siguiente: 0
+              };
+            }
+
             return {
               numero_orden: parseInt(String(c[0] || '').replace(/\./g, ''), 10),
               fecha_pedido: c[1]?.trim(), fecha_entrega: c[2]?.trim(), clave_material: c[3]?.trim(),
@@ -491,130 +523,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
               primer_pedido: String(c[15] || '').toUpperCase().includes('VERDAD'),
               progr_siguiente: parseNumAR(c[16])
             };
-          }).filter(x => x.numero_orden && x.pendiente > 0);
+          }).filter(x => x && x.numero_orden && x.pendiente > 0);
 
           const res = await apiFetch('/api/corrugadora/importar-pendientes', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ pendientes: pendientesPayload, reemplazar_cola: true })
-          });
-          const data = await res.json();
-          alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
-
-          } else if (header.includes('sector') && header.includes('ancho') && header.includes('consumida')) {
-          const vistas = new Set();
-          const mapaGrupos = new Map();
-
-          lineas.slice(1).forEach(l => {
-            const c = l.split(';');
-            const codBobina = c[0]?.trim();
-            const tipoPapel = c[2]?.trim() || '';
-            const nombrePapel = c[3]?.trim() || '';
-            const proveedor = c[4]?.trim() || '';
-            const fabricante = c[5]?.trim() || '';
-            const anchoMm = Math.round(parseNumAR(c[6]));
-            const gramaje = Math.round(parseNumAR(c[9]));
-            const pesoKg = parseNumAR(c[11]);
-            const color = c[16]?.trim() || '';
-            const sector = (c[20] || '').trim().toUpperCase();
-            const consumida = (c[23] || '').trim().toUpperCase();
-
-            // Filtros: solo PAPEL CARTON, activas (FALSO), ancho >= 1000 mm y sin duplicados
-            if (!codBobina || vistas.has(codBobina)) return;
-            if (sector !== 'PAPEL CARTON') return;
-            if (consumida !== 'FALSO') return;
-            if (anchoMm < 1000 || pesoKg <= 0 || !nombrePapel) return;
-
-            vistas.add(codBobina);
-
-            const key = `${nombrePapel.toUpperCase()}|${fabricante.toUpperCase()}|${gramaje}|${anchoMm}`;
-            if (!mapaGrupos.has(key)) {
-              mapaGrupos.set(key, {
-                tipo_papel: tipoPapel,
-                nombre: nombrePapel,
-                proveedor,
-                fabricante,
-                color,
-                gramaje,
-                ancho_mm: anchoMm,
-                stock_kg: 0,
-                cantidad_bobinas: 0
-              });
-            }
-            const item = mapaGrupos.get(key);
-            item.stock_kg += pesoKg;
-            item.cantidad_bobinas += 1;
-          });
-
-          const grupos = Array.from(mapaGrupos.values());
-          const res = await apiFetch('/api/corrugadora/importar-macro-bobinas', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ grupos })
-          });
-          const data = await res.json();
-          alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
-
-        } else if (header.includes('claves') && header.includes('tipos de papeles')) {
-          const recetasPayload = lineas.slice(1).map(l => {
-            const c = l.split(';');
-            return {
-              clave: c[0]?.trim(),
-              p1: c[1]?.trim(),
-              p2: c[2]?.trim(),
-              p3: c[3]?.trim(),
-              p4: c[4]?.trim(),
-              p5: c[5]?.trim(),
-              formula_tipo: c[6]?.trim()
-            };
-          }).filter(x => x.clave && (x.formula_tipo === 'ORIGINAL' || x.formula_tipo === 'ALTERNATIVO'));
-
-          const res = await apiFetch('/api/corrugadora/importar-recetas', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ recetas: recetasPayload })
-          });
-          const data = await res.json();
-          alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
-        } else if (header.includes('trazados') && header.includes('producto')) {
-          const splitCSVLinea = (linea) => {
-            const cols = [];
-            let actual = '';
-            let enComillas = false;
-            for (let i = 0; i < linea.length; i++) {
-              const ch = linea[i];
-              if (ch === '"') {
-                enComillas = !enComillas;
-              } else if (ch === ';' && !enComillas) {
-                cols.push(actual.trim());
-                actual = '';
-              } else {
-                actual += ch;
-              }
-            }
-            cols.push(actual.trim());
-            return cols;
-          };
-
-          const mapaTrazados = new Map();
-          lineas.slice(1).forEach((l) => {
-            const c = splitCSVLinea(l);
-            const codProd = String(c[2] || '').trim().toUpperCase();
-            const traz = String(c[5] || '').replace(/"/g, '').trim();
-            if (!codProd) return;
-            if (traz !== '' || !mapaTrazados.has(codProd)) {
-              mapaTrazados.set(codProd, traz);
-            }
-          });
-
-          const trazadoresPayload = Array.from(mapaTrazados.entries()).map(([codigo_producto, trazados]) => ({
-            codigo_producto,
-            trazados
-          }));
-
-          const res = await apiFetch('/api/corrugadora/importar-trazadores', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ trazadores: trazadoresPayload })
           });
           const data = await res.json();
           alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
