@@ -455,7 +455,9 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     const procesarTexto = async (textoRaw) => {
       try {
         const texto = String(textoRaw || '').replace(/^\uFEFF/, '');
-        const lineas = texto.split(/\r\n|\n/).filter(l => l.trim());
+        const todasLineas = texto.split(/\r\n|\n/).filter(l => l.trim());
+        const idxHeader = todasLineas.findIndex(l => l.includes(';'));
+        const lineas = idxHeader >= 0 ? todasLineas.slice(idxHeader) : todasLineas;
         if (lineas.length < 2) throw new Error('Archivo vacío');
 
         const header = lineas[0].toLowerCase();
@@ -1536,14 +1538,24 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         </div>
 
                         <>
-                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 'bold', color: '#0369a1', cursor: 'pointer', marginBottom: '8px' }}>
-                            <input
-                              type="checkbox"
-                              checked={soloAnchoActual}
-                              onChange={(e) => setSoloAnchoActual(e.target.checked)}
-                            />
-                            🎯 Mostrar solo bobinas de {bobinaManual} mm (desmarcar para ver todos los anchos)
-                          </label>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 'bold', color: '#0369a1', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={soloAnchoActual}
+                                onChange={(e) => setSoloAnchoActual(e.target.checked)}
+                              />
+                              🎯 Mostrar solo bobinas de {bobinaManual} mm (desmarcar para ver todos los anchos)
+                            </label>
+
+                            <button
+                              type="button"
+                              onClick={crearPapelEnTransito}
+                              style={{ padding: '4px 10px', backgroundColor: '#0369a1', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.76rem' }}
+                            >
+                              ➕ Cargar papel recién llegado / en tránsito
+                            </button>
+                          </div>
 
                           <div style={{ display: 'grid', gridTemplateColumns: `repeat(${estacionesManual.length}, minmax(135px, 1fr))`, gap: '8px', marginBottom: '10px' }}>
                             {estacionesManual.map((est, idx) => (
