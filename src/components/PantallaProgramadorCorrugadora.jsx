@@ -8,7 +8,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [pedidos, setPedidos] = useState([]);
   const [programas, setProgramas] = useState([]);
   const [papelesStock, setPapelesStock] = useState([]);
-  const [recetasFormulas, setRecetasFormulas] = useState([]);
+  const [recetasFormulas, setRecetasFormulas] = useState([]);   
   const [origenPedidos, setOrigenPedidos] = useState('');
   const [importandoCSV, setImportandoCSV] = useState(false);
   const [cargando, setCargando] = useState(true);
@@ -32,6 +32,25 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [pistasManuales, setPistasManuales] = useState([]); // [{ orden, salidas }]
   const [metrosManuales, setMetrosManuales] = useState(500);
   const [editandoProgramaId, setEditandoProgramaId] = useState(null);
+  const [autorizarSinStock, setAutorizarSinStock] = useState(false);
+
+  const crearPapelEnTransito = async () => {
+    const codigo = window.prompt('Código del papel en tránsito (ej: K150, T04 RAI, O06):');
+    if (!codigo || !codigo.trim()) return;
+    const gramaje = Number(window.prompt('Gramaje del papel en g/m² (ej: 125, 140, 180):', '140')) || 140;
+    const res = await apiFetch('/api/corrugadora/stock-papeles/transito', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ codigo: codigo.trim().toUpperCase(), gramaje, ancho_mm: bobinaManual || 0 })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      alert(`✅ ${data.mensaje}`);
+      cargarContexto();
+    } else {
+      alert(`❌ ${data.error}`);
+    }
+  };
 
   // Selector de Papel Ideal vs Papel Alternativo Manual (Reserva de Stock)
   const [usarPapelAlternativo, setUsarPapelAlternativo] = useState(false);
@@ -1647,6 +1666,23 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                             ❌ Stock insuficiente de {f.codigo}: requiere {f.requerido.toLocaleString('es-AR')} kg, disponible {f.disponible.toLocaleString('es-AR')} kg (faltan {f.faltanKg.toLocaleString('es-AR')} kg).
                           </div>
                         ))}
+                        <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px dashed #fca5a5', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', color: '#7f1d1d' }}>
+                            <input
+                              type="checkbox"
+                              checked={autorizarSinStock}
+                              onChange={(e) => setAutorizarSinStock(e.target.checked)}
+                            />
+                            Autorizar programación sin stock (papel en tránsito / pendiente de carga)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={crearPapelEnTransito}
+                            style={{ padding: '4px 10px', backgroundColor: '#0369a1', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.75rem' }}
+                          >
+                            ➕ Cargar papel en tránsito (0 kg)
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1681,48 +1717,69 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                 {pistasManuales.length > 0 && trimManualMm >= 0 && (
                   <button
                     type="button"
-                    disabled={analisisStockManual.faltantes.length > 0}
-                    onClick={() => aprobarTirada({
-                      clave_material: pistasManuales[0].orden.clave_material,
-                      ancho_bobina_mm: bobinaManual,
-                      ancho_utilizado_mm: anchoOcupadoManual,
-                      trim_mm: trimManualMm,
-                      trim_porcentaje: trimManualPct,
-                      metros_lineales: metrosManuales,
-                      consumo_estimado_kg: analisisStockManual.consumoTotalKg,
-                      pistas: pistasManuales.map(pm => {
-                        const planchasT = Math.floor((metrosManuales * 1000) / (pm.orden.largo_mm || 1000)) * pm.salidas;
-                        const req = Number(pm.orden.planchas_originales || pm.orden.planchas_necesarias || pm.orden.cantidad_pendiente || 0);
-                        return {
-                          numero_orden: pm.orden.numero_orden,
-                          cliente: pm.orden.cliente,
-                          producto_descripcion: pm.orden.producto_descripcion || '',
-                          codigo_producto: pm.orden.codigo_producto || '',
-                          trazados: pm.orden.trazados || '',
-                          ancho_mm: pm.orden.ancho_mm,
-                          largo_mm: pm.orden.largo_mm,
-                          salidas: pm.salidas,
-                          ancho_ocupado_mm: pm.orden.ancho_mm * pm.salidas,
-                          planchas_tirada: planchasT,
-                          planchas_necesarias: req,
-                          cumplimiento_pct: req > 0 ? Math.round((planchasT / req) * 100) : 0
-                        };
-                      })
-                    })}
+                    disabled={analisisStockManual.faltantes.length > 0 && !autorizarSinStock}
+                    onClick={() => {
+                      if (analisisStockManual.faltantes.length > 0) {
+                        const resumenFalt = analisisStockManual.faltantes
+                          .map(f => `• ${f.codigo}: faltan ${f.faltanKg.toLocaleString('es-AR')} kg`)
+                          .join('\n');
+                        const confirma = window.confirm(
+                          `⚠️ OJO: NO TENÉS STOCK CARGADO PARA ESTA CORRIDA:\n\n${resumenFalt}\n\n¿Querés programarlo igual?\n(Quedará con saldo negativo temporal hasta que Depósito cargue el ingreso).`
+                        );
+                        if (!confirma) return;
+                      }
+
+                      aprobarTirada({
+                        clave_material: pistasManuales[0].orden.clave_material,
+                        ancho_bobina_mm: bobinaManual,
+                        ancho_utilizado_mm: anchoOcupadoManual,
+                        trim_mm: trimManualMm,
+                        trim_porcentaje: trimManualPct,
+                        metros_lineales: metrosManuales,
+                        consumo_estimado_kg: analisisStockManual.consumoTotalKg,
+                        es_alternativa_manual: usarPapelAlternativo || analisisStockManual.faltantes.length > 0,
+                        motivo_alternativa: analisisStockManual.faltantes.length > 0
+                          ? `⚠️ PROGRAMADA SIN STOCK (EN TRÁNSITO) — ${motivoAlternativa || 'Verificar ingreso de papel'}`
+                          : motivoAlternativa,
+                        pistas: pistasManuales.map(pm => {
+                          const planchasT = Math.floor((metrosManuales * 1000) / (pm.orden.largo_mm || 1000)) * pm.salidas;
+                          const req = Number(pm.orden.planchas_originales || pm.orden.planchas_necesarias || pm.orden.cantidad_pendiente || 0);
+                          return {
+                            numero_orden: pm.orden.numero_orden,
+                            cliente: pm.orden.cliente,
+                            producto_descripcion: pm.orden.producto_descripcion || '',
+                            codigo_producto: pm.orden.codigo_producto || '',
+                            trazados: pm.orden.trazados || '',
+                            ancho_mm: pm.orden.ancho_mm,
+                            largo_mm: pm.orden.largo_mm,
+                            salidas: pm.salidas,
+                            ancho_ocupado_mm: pm.orden.ancho_mm * pm.salidas,
+                            planchas_tirada: planchasT,
+                            planchas_necesarias: req,
+                            cumplimiento_pct: req > 0 ? Math.round((planchasT / req) * 100) : 0
+                          };
+                        })
+                      });
+                      setAutorizarSinStock(false);
+                    }}
                     style={{
                       width: '100%',
                       padding: '12px',
-                      backgroundColor: analisisStockManual.faltantes.length > 0 ? '#94a3b8' : '#16a34a',
+                      backgroundColor: analisisStockManual.faltantes.length > 0
+                        ? (autorizarSinStock ? '#d97706' : '#94a3b8')
+                        : '#16a34a',
                       color: '#fff',
                       border: 'none',
                       borderRadius: '8px',
                       fontWeight: 'bold',
                       fontSize: '1rem',
-                      cursor: analisisStockManual.faltantes.length > 0 ? 'not-allowed' : 'pointer'
+                      cursor: (analisisStockManual.faltantes.length > 0 && !autorizarSinStock) ? 'not-allowed' : 'pointer'
                     }}
                   >
                     {analisisStockManual.faltantes.length > 0
-                      ? '🚫 Stock insuficiente de papel — Ajustá los metros o elegí un papel alternativo'
+                      ? (autorizarSinStock
+                          ? '⚠️ Programar Igual (Con Papel en Tránsito / Stock Negativo)'
+                          : '🚫 Stock insuficiente — Tildá la autorización o ajustá los metros')
                       : editandoProgramaId
                         ? '💾 Guardar Cambio de Combinación'
                         : '🚀 Aprobar Tirada Manual y Enviar a Corrugadora'}
