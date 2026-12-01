@@ -656,6 +656,113 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const anchoOcupadoManual = pistasManuales.reduce((acc, p) => acc + (Number(p.orden.ancho_mm) || 0) * p.salidas, 0);
   const trimManualMm = Number(bobinaManual) - anchoOcupadoManual;
   const trimManualPct = Number(bobinaManual) > 0 ? Number(((trimManualMm / Number(bobinaManual)) * 100).toFixed(2)) : 0;
+  const obtenerFactorOndaFront = (ondaStr, puesto) => {
+    const o = String(ondaStr || 'C').trim().toUpperCase();
+    if (o === 'E') return 1.27;
+    if (o === 'B') return 1.36;
+    if (o === 'CB' || o === 'BC') {
+      return (puesto === 'onda_2' || puesto === 'onda_refuerzo') ? 1.36 : 1.42;
+    }
+    return 1.42;
+  };
+
+  const analisisStockManual = (() => {
+    const claveRef = pistasManuales[0]?.orden?.clave_material || claveSeleccionada || '';
+    const claveNorm = String(claveRef).trim().toUpperCase();
+    const base = claveNorm.split(/\s+/)[0];
+    const rec = claves.find(c => c.clave === claveNorm) || claves.find(c => c.clave === base) || infoClaveActual;
+    const ondaTipo = rec?.onda || (base.includes('Z') ? 'CB' : base.includes('E') ? 'E' : base.includes('B') ? 'B' : 'C');
+
+    // 1. Portabobinas que se usarán (manuales o resueltos desde stock)
+    let puestosObj = {};
+    if (usarPapelAlternativo) {
+      ['liner_ext', 'onda_1', 'entretapa', 'onda_2', 'onda_refuerzo', 'liner_int'].forEach((k) => {
+        if (portabobinasManual[k]) {
+          const pap = papelesStock.find(p => p.codigo === portabobinasManual[k]);
+          if (pap) puestosObj[k] = formatearPapelAsignado(pap);
+        }
+      });
+    } else if (claveRef) {
+      puestosObj = resolverPortabobinasDesdeStock(claveRef, rec) || {};
+    }
+
+    // 2. Stock ya comprometido en otras tiradas activas de la Cola
+    const comprometidoPorCodigo = {};
+    programasActivos.forEach((prog) => {
+      if (editandoProgramaId && Number(prog.id) === Number(editandoProgramaId)) return;
+      const asign = prog.portabobinas_asignados;
+      if (!asign) return;
+      const anchoM = (Number(prog.ancho_bobina_mm) || 0) / 1000;
+      const mts = Number(prog.metros_lineales) || 0;
+      const cBase = String(prog.clave_material || '').split(/\s+/)[0].toUpperCase();
+      const oProg = cBase.includes('Z') ? 'CB' : cBase.includes('E') ? 'E' : cBase.includes('B') ? 'B' : 'C';
+
+      Object.entries(asign).forEach(([puesto, info]) => {
+        if (!info?.codigo) return;
+        const esOnda = puesto === 'onda_1' || puesto === 'onda_2' || puesto === 'onda_refuerzo';
+        const factor = esOnda ? obtenerFactorOndaFront(oProg, puesto) : 1;
+        const gr = Number(info.gramaje) || 125;
+        const kg = anchoM * mts * (gr / 1000) * factor;
+        comprometidoPorCodigo[info.codigo] = (comprometidoPorCodigo[info.codigo] || 0) + kg;
+      });
+    });
+
+    // 3. Consumo de esta corrida agrupado por código de papel (por si 2 puestos usan el mismo papel)
+    const anchoM = (Number(bobinaManual) || 0) / 1000;
+    const mts = Number(metrosManuales) || 0;
+    const kgPorMetroCodigo = {};
+    const detallePuestos = [];
+    let consumoTotalKg = 0;
+
+    Object.entries(puestosObj).forEach(([puesto, info]) => {
+      if (!info?.codigo) return;
+      const esOnda = puesto === 'onda_1' || puesto === 'onda_2' || puesto === 'onda_refuerzo';
+      const factor = esOnda ? obtenerFactorOndaFront(ondaTipo, puesto) : 1;
+      const gr = Number(info.gramaje) || 125;
+      const kgPorMetro = anchoM * (gr / 1000) * factor;
+      const kgPuesto = kgPorMetro * mts;
+      consumoTotalKg += kgPuesto;
+      kgPorMetroCodigo[info.codigo] = (kgPorMetroCodigo[info.codigo] || 0) + kgPorMetro;
+      detallePuestos.push({ puesto, codigo: info.codigo, gramaje: gr, factor, kg: Math.round(kgPuesto) });
+    });
+
+    // 4. Evaluar tope máximo de metros y faltantes
+    let maxMetros = Infinity;
+    let papelLimitante = null;
+    const faltantes = [];
+
+    Object.entries(kgPorMetroCodigo).forEach(([codigo, kgXM]) => {
+      if (kgXM <= 0) return;
+      const stockTotal = papelesStock
+        .filter(p => p.codigo === codigo)
+        .reduce((acc, p) => acc + (Number(p.stock_kg) || 0), 0);
+      const disponible = Math.max(0, stockTotal - (comprometidoPorCodigo[codigo] || 0));
+      const requerido = kgXM * mts;
+      const topeMts = Math.floor(disponible / kgXM);
+
+      if (topeMts < maxMetros) {
+        maxMetros = topeMts;
+        papelLimitante = { codigo, disponible: Math.round(disponible), topeMts };
+      }
+      if (requerido > disponible + 0.5) {
+        faltantes.push({
+          codigo,
+          disponible: Math.round(disponible),
+          requerido: Math.round(requerido),
+          faltanKg: Math.ceil(requerido - disponible)
+        });
+      }
+    });                          
+
+    return {
+      ondaTipo,
+      consumoTotalKg: Math.round(consumoTotalKg),
+      maxMetros: Number.isFinite(maxMetros) ? maxMetros : null,
+      papelLimitante,
+      faltantes,
+      detallePuestos
+    };
+  })();
 
   const aprobarTirada = async (datosTirada) => {
     let portabobinasPayload = null;
@@ -1496,6 +1603,55 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   </div>
                 </div>
 
+                {/* MONITOR DE CONSUMO REAL (CON FACTOR DE ONDA) Y TOPE DE STOCK */}
+                {analisisStockManual.detallePuestos.length > 0 && (
+                  <div style={{
+                    marginBottom: '1rem',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: analisisStockManual.faltantes.length > 0 ? '2px solid #dc2626' : '1px solid #cbd5e1',
+                    backgroundColor: analisisStockManual.faltantes.length > 0 ? '#fef2f2' : '#f8fafc',
+                    fontSize: '0.82rem'
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <span>
+                        ⚖️ <strong>Consumo real (Onda {analisisStockManual.ondaTipo}):</strong>{' '}
+                        <strong>{analisisStockManual.consumoTotalKg.toLocaleString('es-AR')} kg</strong>
+                        {analisisStockManual.maxMetros !== null && (
+                          <> · Tope por stock: <strong>{analisisStockManual.maxMetros.toLocaleString('es-AR')} mts</strong> ({analisisStockManual.papelLimitante?.codigo})</>
+                        )}
+                      </span>
+                      {analisisStockManual.faltantes.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setMetrosManuales(Math.max(10, analisisStockManual.maxMetros || 10))}
+                          style={{ padding: '4px 10px', backgroundColor: '#dc2626', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.76rem' }}
+                        >
+                          📉 Ajustar a máximo ({analisisStockManual.maxMetros} mts)
+                        </button>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
+                      {analisisStockManual.detallePuestos.map((d, i) => (
+                        <span key={i} style={{ backgroundColor: '#e2e8f0', padding: '2px 7px', borderRadius: '4px', fontSize: '0.75rem' }}>
+                          {d.puesto.toUpperCase()}: <strong>{d.codigo}</strong> ({d.gramaje}g{d.factor > 1 ? ` ×${d.factor}` : ''}) = <strong>{d.kg} kg</strong>
+                        </span>
+                      ))}
+                    </div>
+
+                    {analisisStockManual.faltantes.length > 0 && (
+                      <div style={{ marginTop: '8px', color: '#b91c1c', fontWeight: 'bold' }}>
+                        {analisisStockManual.faltantes.map((f, i) => (
+                          <div key={i}>
+                            ❌ Stock insuficiente de {f.codigo}: requiere {f.requerido.toLocaleString('es-AR')} kg, disponible {f.disponible.toLocaleString('es-AR')} kg (faltan {f.faltanKg.toLocaleString('es-AR')} kg).
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {pistasManuales.length === 0 ? (
                   <p style={{ color: '#64748b', textAlign: 'center', padding: '2rem', border: '2px dashed #cbd5e1', borderRadius: '8px' }}>
                     Hacé clic en <strong>"+ Mesa"</strong> en cualquier pedido de la columna izquierda para armar tu combinación manual.
@@ -1525,6 +1681,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                 {pistasManuales.length > 0 && trimManualMm >= 0 && (
                   <button
                     type="button"
+                    disabled={analisisStockManual.faltantes.length > 0}
                     onClick={() => aprobarTirada({
                       clave_material: pistasManuales[0].orden.clave_material,
                       ancho_bobina_mm: bobinaManual,
@@ -1532,6 +1689,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                       trim_mm: trimManualMm,
                       trim_porcentaje: trimManualPct,
                       metros_lineales: metrosManuales,
+                      consumo_estimado_kg: analisisStockManual.consumoTotalKg,
                       pistas: pistasManuales.map(pm => {
                         const planchasT = Math.floor((metrosManuales * 1000) / (pm.orden.largo_mm || 1000)) * pm.salidas;
                         const req = Number(pm.orden.planchas_originales || pm.orden.planchas_necesarias || pm.orden.cantidad_pendiente || 0);
@@ -1551,9 +1709,23 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         };
                       })
                     })}
-                    style={{ width: '100%', padding: '12px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 'bold', fontSize: '1rem', cursor: 'pointer' }}
+                    style={{
+                      width: '100%',
+                      padding: '12px',
+                      backgroundColor: analisisStockManual.faltantes.length > 0 ? '#94a3b8' : '#16a34a',
+                      color: '#fff',
+                      border: 'none',
+                      borderRadius: '8px',
+                      fontWeight: 'bold',
+                      fontSize: '1rem',
+                      cursor: analisisStockManual.faltantes.length > 0 ? 'not-allowed' : 'pointer'
+                    }}
                   >
-                    {editandoProgramaId ? '💾 Guardar Cambio de Combinación' : '🚀 Aprobar Tirada Manual y Enviar a Corrugadora'}
+                    {analisisStockManual.faltantes.length > 0
+                      ? '🚫 Stock insuficiente de papel — Ajustá los metros o elegí un papel alternativo'
+                      : editandoProgramaId
+                        ? '💾 Guardar Cambio de Combinación'
+                        : '🚀 Aprobar Tirada Manual y Enviar a Corrugadora'}
                   </button>
                 )}
               </div>
