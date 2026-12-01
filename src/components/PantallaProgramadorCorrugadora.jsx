@@ -33,6 +33,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [metrosManuales, setMetrosManuales] = useState(500);
   const [editandoProgramaId, setEditandoProgramaId] = useState(null);
   const [autorizarSinStock, setAutorizarSinStock] = useState(false);
+  const [soloAnchoActual, setSoloAnchoActual] = useState(true);
 
   const crearPapelEnTransito = async () => {
     const codigo = window.prompt('Código del papel en tránsito (ej: K150, T04 RAI, O06):');
@@ -106,7 +107,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   };
 
   useEffect(() => {
-    cargarContexto();
+    cargarContexto(); 
   }, []);
 
   const anchosActivos = anchos.filter(a => a.activo).map(a => a.ancho_mm);
@@ -691,7 +692,14 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     const base = claveNorm.split(/\s+/)[0];
     const rec = claves.find(c => c.clave === claveNorm) || claves.find(c => c.clave === base) || infoClaveActual;
     const ondaTipo = rec?.onda || (base.includes('Z') ? 'CB' : base.includes('E') ? 'E' : base.includes('B') ? 'B' : 'C');
-
+     <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 'bold', color: '#0369a1', cursor: 'pointer', marginBottom: '8px' }}>
+  <input
+    type="checkbox"
+    checked={soloAnchoActual}
+    onChange={(e) => setSoloAnchoActual(e.target.checked)}
+  />
+  🎯 Mostrar solo bobinas de {bobinaManual} mm (desmarcar para ver todos los anchos)
+</label>
     // 1. Portabobinas que se usarán (manuales o resueltos desde stock)
     let puestosObj = {};
     if (usarPapelAlternativo) {
@@ -771,7 +779,65 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           faltanKg: Math.ceil(requerido - disponible)
         });
       }
-    });                          
+    }); 
+    
+    const renderOpcionesPortabobina = (puesto) => {
+  const esPuestoOnda = puesto === 'onda_1' || puesto === 'onda_2' || puesto === 'onda_refuerzo';
+  const anchoObjetivo = Number(bobinaManual) || 0;
+
+  // 1. Filtrar por ancho de corrida (si está activo el tilde) + siempre dejar los "en tránsito" (ancho 0 o stock <= 0)
+  const filtrados = papelesStock.filter((p) => {
+    if (!soloAnchoActual || !anchoObjetivo) return true;
+    const anchoPap = Number(p.ancho_mm) || 0;
+    return anchoPap === anchoObjetivo || anchoPap === 0 || Number(p.stock_kg) <= 0;
+  });
+
+  const esPapelOnda = (p) => {
+    const txt = `${p.codigo || ''} ${p.tipo_papel || ''} ${p.nombre || ''}`.toUpperCase();
+    return /^(O|OE|ON|S)\d/.test(p.codigo || '') || txt.includes('ONDA') || txt.includes('SEMIQUIM') || txt.includes('MEDIUM');
+  };
+
+  const enTransito = filtrados.filter((p) => Number(p.stock_kg) <= 0);
+  const conStock = filtrados.filter((p) => Number(p.stock_kg) > 0);
+
+  const recomendados = conStock
+    .filter((p) => (esPuestoOnda ? esPapelOnda(p) : !esPapelOnda(p)))
+    .sort((a, b) => (Number(b.stock_kg) || 0) - (Number(a.stock_kg) || 0));
+
+  const otros = conStock
+    .filter((p) => (esPuestoOnda ? !esPapelOnda(p) : esPapelOnda(p)))
+    .sort((a, b) => (Number(b.stock_kg) || 0) - (Number(a.stock_kg) || 0));
+
+  const fmt = (p) =>
+    `${p.codigo} · [${p.ancho_mm || '?'}mm] ${p.gramaje || 0}g · ${Math.round(Number(p.stock_kg) || 0).toLocaleString('es-AR')} kg — ${p.nombre || ''}`;
+
+  return (
+    <>
+      <option value="">-- Ideal de clave --</option>
+      {recomendados.length > 0 && (
+        <optgroup label={`⭐ ${esPuestoOnda ? 'Ondas / Semiquímicos' : 'Liners / Blancos / Kraft'} (${recomendados.length})`}>
+          {recomendados.map((p, idx) => (
+            <option key={`rec-${p.codigo}-${p.ancho_mm}-${idx}`} value={p.codigo}>{fmt(p)}</option>
+          ))}
+        </optgroup>
+      )}
+      {otros.length > 0 && (
+        <optgroup label={`📦 Otros papeles con stock (${otros.length})`}>
+          {otros.map((p, idx) => (
+            <option key={`otr-${p.codigo}-${p.ancho_mm}-${idx}`} value={p.codigo}>{fmt(p)}</option>
+          ))}
+        </optgroup>
+      )}
+      {enTransito.length > 0 && (
+        <optgroup label={`🚚 En tránsito / Sin stock (${enTransito.length})`}>
+          {enTransito.map((p, idx) => (
+            <option key={`tra-${p.codigo}-${p.ancho_mm}-${idx}`} value={p.codigo}>{fmt(p)}</option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  );
+};
 
     return {
       ondaTipo,
@@ -1476,27 +1542,33 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                           </label>
                         </div>
 
-                        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${estacionesManual.length}, minmax(135px, 1fr))`, gap: '8px', marginBottom: '10px' }}>
-                          {estacionesManual.map((est, idx) => (
-                            <div key={est.key}>
-                              <label style={{ fontSize: '0.75rem', fontWeight: 'bold', display: 'block', marginBottom: '3px', color: est.key === 'onda_refuerzo' ? '#7c3aed' : '#92400e' }}>
-                                {idx + 1}. {est.label}:
-                              </label>
-                              <select
-                                value={portabobinasManual[est.key] || ''}
-                                onChange={(e) => setPortabobinasManual({ ...portabobinasManual, [est.key]: e.target.value })}
-                                style={{ width: '100%', padding: '7px 5px', borderRadius: '5px', border: est.key === 'onda_refuerzo' ? '2px solid #7c3aed' : '1px solid #f59e0b', fontSize: '0.78rem', fontWeight: 'bold', backgroundColor: '#fff' }}
-                              >
-                                <option value="">-- Ideal de clave --</option>
-                                {obtenerPapelesOrdenados(est.key).map((pap) => (
-                                  <option key={`${pap.codigo}-${pap.ancho_mm || 0}`} value={pap.codigo}>
-                                    {pap.codigo} · {pap.ancho_mm ? `[${pap.ancho_mm}mm] ` : ''}{pap.nombre} ({Math.round(pap.stock_kg)} kg)
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          ))}
-                        </div>
+                        <>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 'bold', color: '#0369a1', cursor: 'pointer', marginBottom: '8px' }}>
+                            <input
+                              type="checkbox"
+                              checked={soloAnchoActual}
+                              onChange={(e) => setSoloAnchoActual(e.target.checked)}
+                            />
+                            🎯 Mostrar solo bobinas de {bobinaManual} mm (desmarcar para ver todos los anchos)
+                          </label>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${estacionesManual.length}, minmax(135px, 1fr))`, gap: '8px', marginBottom: '10px' }}>
+                            {estacionesManual.map((est, idx) => (
+                              <div key={est.key}>
+                                <label style={{ fontSize: '0.75rem', fontWeight: 'bold', display: 'block', marginBottom: '3px', color: est.key === 'onda_refuerzo' ? '#7c3aed' : '#92400e' }}>
+                                  {idx + 1}. {est.label}:
+                                </label>
+                                <select
+                                  value={portabobinasManual[est.key] || ''}
+                                  onChange={(e) => setPortabobinasManual({ ...portabobinasManual, [est.key]: e.target.value })}
+                                  style={{ width: '100%', padding: '7px 5px', borderRadius: '5px', border: est.key === 'onda_refuerzo' ? '2px solid #7c3aed' : '1px solid #f59e0b', fontSize: '0.78rem', fontWeight: 'bold', backgroundColor: '#fff' }}
+                                >
+                                  {renderOpcionesPortabobina(est.key)}
+                                </select>
+                              </div>
+                            ))}
+                          </div>
+                        </>
                       </>
                     );
                   })()}
