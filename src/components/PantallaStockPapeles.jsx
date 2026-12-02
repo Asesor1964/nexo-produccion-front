@@ -43,7 +43,7 @@ export default function PantallaStockPapeles() {
     cargarStock();
   }, []);
 
-  const handleImportarMacroBobinas = (e) => {
+  const handleImportarStockCSV = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setImportandoCSV(true);
@@ -57,20 +57,56 @@ export default function PantallaStockPapeles() {
     const reader = new FileReader();
     reader.onload = async (ev) => {
       try {
-        const texto = String(ev.target.result || '').replace(/^\uFEFF/, '');
-        const lineas = texto.split(/\r\n|\n/).filter(l => l.trim());
-        if (lineas.length < 2) throw new Error('Archivo vacío');
+        const texto = String(ev.target?.result || '').replace(/^\uFEFF/, '');
+        const todasLineas = texto.split(/\r\n|\n/).filter(l => l.trim());
+        if (todasLineas.length < 2) throw new Error('Archivo vacío');
 
-        const header = lineas[0].toLowerCase();
+        // 1) Detectar Reporte de Procusto (Reporte_Nomenclatura.csv)
+        const idxProcusto = todasLineas.findIndex(l => {
+          const low = l.toLowerCase();
+          return low.includes('disponible') && low.includes('ancho') && low.includes('gramaje');
+        });
+
+        if (idxProcusto >= 0) {
+          const lineas = todasLineas.slice(idxProcusto);
+          const filasProcusto = lineas.slice(1).map(l => {
+            const c = l.split(';');
+            const cod = (c[0] || '').trim();
+            const desc = (c[3] || '').trim();
+            if (!cod || cod.toLowerCase().includes('código') || cod.toLowerCase().includes('codigo') || l.includes('Procusto')) {
+              return null;
+            }
+            return {
+              codigo: cod,
+              descripcion: desc,
+              ancho_mm: parseNumAR(c[4]),
+              gramaje: parseNumAR(c[5]),
+              disponible_kg: parseNumAR(c[11])
+            };
+          }).filter(x => x && x.codigo && x.ancho_mm > 0);
+
+          const res = await apiFetch('/api/corrugadora/importar-stock-procusto', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filas: filasProcusto })
+          });
+          const data = await res.json();
+          alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
+          await cargarStock();
+          return;
+        }
+
+        // 2) Fallback: MACRO_BOBINAS.csv
+        const header = todasLineas[0].toLowerCase();
         if (!(header.includes('sector') && header.includes('ancho') && header.includes('consumida'))) {
-          alert('⚠️ Este botón espera el archivo MACRO_BOBINAS.csv (con columnas Sector, Ancho y Consumida).');
+          alert('⚠️ Formato no reconocido. Subí Reporte_Nomenclatura.csv (Procusto) o MACRO_BOBINAS.csv.');
           return;
         }
 
         const vistas = new Set();
         const mapaGrupos = new Map();
 
-        lineas.slice(1).forEach(l => {
+        todasLineas.slice(1).forEach(l => {
           const c = l.split(';');
           const codBobina = c[0]?.trim();
           const tipoPapel = c[2]?.trim() || '';
@@ -84,7 +120,6 @@ export default function PantallaStockPapeles() {
           const sector = (c[20] || '').trim().toUpperCase();
           const consumida = (c[23] || '').trim().toUpperCase();
 
-          // Solo PAPEL CARTON, activas (FALSO), ancho >= 1000 mm y sin duplicados
           if (!codBobina || vistas.has(codBobina)) return;
           if (sector !== 'PAPEL CARTON') return;
           if (consumida !== 'FALSO') return;
@@ -121,7 +156,7 @@ export default function PantallaStockPapeles() {
         alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
         await cargarStock();
       } catch (err) {
-        alert('❌ Error procesando MACRO_BOBINAS.csv: ' + err.message);
+        alert('❌ Error procesando CSV: ' + err.message);
       } finally {
         setImportandoCSV(false);
         e.target.value = '';
@@ -239,8 +274,8 @@ export default function PantallaStockPapeles() {
             padding: '9px 14px', borderRadius: '8px', backgroundColor: '#0f172a', color: '#38bdf8',
             fontWeight: 'bold', cursor: 'pointer', fontSize: '0.86rem', display: 'flex', alignItems: 'center'
           }}>
-            {importandoCSV ? '⏳ Importando...' : '📥 Importar MACRO_BOBINAS.csv'}
-            <input type="file" accept=".csv" disabled={importandoCSV} onChange={handleImportarMacroBobinas} style={{ display: 'none' }} />
+            {importandoCSV ? '⏳ Importando...' : '📥 Importar Procusto / MACRO (.csv)'}
+            <input type="file" accept=".csv" disabled={importandoCSV} onChange={handleImportarStockCSV} style={{ display: 'none' }} />
           </label>
           <button
             onClick={cargarStock}
