@@ -647,7 +647,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
   const cambiarSalidasManual = (idx, delta) => {
     const copia = [...pistasManuales];
-    const nueva = Math.max(1, Math.min(5, copia[idx].salidas + delta));
+    const nueva = Math.max(1, Math.min(6, copia[idx].salidas + delta));
     copia[idx].salidas = nueva;
     setPistasManuales(copia);
   };
@@ -1639,6 +1639,16 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <span style={{ backgroundColor: '#4c1d95', color: '#fff', padding: '3px 9px', borderRadius: '12px', fontSize: '0.78rem', fontWeight: 'bold' }}>Score IA: {prop.score_ia}/100</span>
+                            {prop.requiere_retroceso_corte && (
+                              <span style={{ backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #f59e0b', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                               ✂️ 6 salidas · Requiere Retroceso de Corte
+                              </span>
+                           )}
+                            {prop.incluye_orden_pivote && (
+                              <span style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #38bdf8', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                               🔗 Orden Pivote (Cascada)
+                              </span>
+                           )}
                             <strong style={{ fontSize: '1.05rem', color: '#0f172a' }}>Bobina {prop.ancho_bobina_mm} mm</strong>
                             <span style={{ color: colorTrim(prop.trim_porcentaje), fontWeight: 'bold', fontSize: '0.9rem' }}>· Trim: {prop.trim_mm} mm ({prop.trim_porcentaje}%)</span>
                             <span style={{ color: '#0284c7', fontWeight: 'bold', fontSize: '0.9rem' }}>· Corrida: {prop.metros_lineales} mts</span>
