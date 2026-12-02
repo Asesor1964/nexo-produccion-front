@@ -7,7 +7,10 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [claves, setClaves] = useState([]);
   const [pedidos, setPedidos] = useState([]);
   const [programas, setProgramas] = useState([]);
-  const [papelesStock, setPapelesStock] = useState([]);
+  const [papelesStock, setPapelesStock] = useState([]);  
+  const [catalogoPapeles, setCatalogoPapeles] = useState([]);
+  const [modalTransitoAbierto, setModalTransitoAbierto] = useState(false);
+  const [busquedaCatalogo, setBusquedaCatalogo] = useState('');
   const [recetasFormulas, setRecetasFormulas] = useState([]);   
   const [origenPedidos, setOrigenPedidos] = useState('');
   const [importandoCSV, setImportandoCSV] = useState(false);
@@ -35,18 +38,22 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [autorizarSinStock, setAutorizarSinStock] = useState(false);
   const [soloAnchoActual, setSoloAnchoActual] = useState(true);
 
-  const crearPapelEnTransito = async () => {
-    const codigo = window.prompt('Código del papel en tránsito (ej: K150, T04 RAI, O06):');
-    if (!codigo || !codigo.trim()) return;
-    const gramaje = Number(window.prompt('Gramaje del papel en g/m² (ej: 125, 140, 180):', '140')) || 140;
+  const habilitarPapelDesdeCatalogo = async (item) => {
     const res = await apiFetch('/api/corrugadora/stock-papeles/transito', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ codigo: codigo.trim().toUpperCase(), gramaje, ancho_mm: bobinaManual || 0 })
+      body: JSON.stringify({
+        codigo: item.codigo,
+        nombre: item.nombre || item.codigo,
+        gramaje: Number(item.gramaje) || 125,
+        tipo_papel: item.tipo_papel || 'EN TRANSITO',
+        ancho_mm: bobinaManual || 0
+      })
     });
     const data = await res.json();
     if (res.ok) {
-      alert(`✅ ${data.mensaje}`);
+      setModalTransitoAbierto(false);
+      alert(`✅ ${item.codigo} (${item.gramaje}g) habilitado en tránsito para ${bobinaManual} mm.`);
       cargarContexto();
     } else {
       alert(`❌ ${data.error}`);
@@ -87,6 +94,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         setPedidos(listaPedidos);
         setProgramas(data.programas || []);
         setPapelesStock(data.papeles_stock || []);
+        setCatalogoPapeles(data.catalogo_papeles || []);
         setRecetasFormulas(data.recetas_formulas || []);
         setOrigenPedidos(data.origen_pedidos || '');
 
@@ -1550,7 +1558,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
                             <button
                               type="button"
-                              onClick={crearPapelEnTransito}
+                               onClick={() => { setBusquedaCatalogo(''); setModalTransitoAbierto(true); }}
                               style={{ padding: '4px 10px', backgroundColor: '#0369a1', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.76rem' }}
                             >
                               ➕ Cargar papel recién llegado / en tránsito
@@ -1867,6 +1875,81 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
           </div>
 
+        </div>
+      )}
+
+      {/* MODAL BUSCADOR DE CATÁLOGO OFICIAL (PAPEL EN TRÁNSITO / RECIÉN LLEGADO) */}
+      {modalTransitoAbierto && (
+        <div style={{
+          position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.55)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '1rem'
+        }}>
+          <div style={{
+            backgroundColor: '#fff', borderRadius: '10px', width: '100%', maxWidth: '640px',
+            maxHeight: '80vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 40px rgba(0,0,0,0.25)'
+          }}>
+            <div style={{ padding: '14px 16px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h4 style={{ margin: 0, color: '#0369a1' }}>🚚 Habilitar Papel Oficial en Tránsito ({bobinaManual} mm)</h4>
+                <small style={{ color: '#64748b' }}>Elegí el código exacto del Catálogo Oficial para no duplicar nombres al cruzar con MACRO_BOBINAS.</small>
+              </div>
+              <button type="button" onClick={() => setModalTransitoAbierto(false)} style={{ background: 'none', border: 'none', fontSize: '1.2rem', cursor: 'pointer', color: '#64748b' }}>✖</button>
+            </div>
+
+            <div style={{ padding: '12px 16px', borderBottom: '1px solid #f1f5f9' }}>
+              <input
+                type="text"
+                autoFocus
+                placeholder="Buscar por código, nombre, tipo o gramaje (ej: OE11, Rainap, 180)..."
+                value={busquedaCatalogo}
+                onChange={(e) => setBusquedaCatalogo(e.target.value)}
+                style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '2px solid #0284c7', fontSize: '0.9rem', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div style={{ overflowY: 'auto', padding: '10px 16px', flex: 1 }}>
+              {catalogoPapeles.length === 0 ? (
+                <p style={{ textAlign: 'center', color: '#b45309', backgroundColor: '#fef3c7', padding: '14px', borderRadius: '8px', fontSize: '0.85rem' }}>
+                  ⚠️ El Catálogo Oficial está vacío. Importá <strong>REGISTRO DE PAPELES.csv</strong> una sola vez desde el botón verde <strong>📥 Importar CSV</strong>.
+                </p>
+              ) : (
+                catalogoPapeles
+                  .filter((c) => {
+                    const q = busquedaCatalogo.trim().toLowerCase();
+                    if (!q) return true;
+                    return `${c.codigo} ${c.nombre} ${c.tipo_papel} ${c.gramaje}`.toLowerCase().includes(q);
+                  })
+                  .slice(0, 60)
+                  .map((item) => (
+                    <div
+                      key={item.codigo}
+                      style={{
+                        display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px',
+                        padding: '8px 10px', borderBottom: '1px solid #f1f5f9', fontSize: '0.84rem'
+                      }}
+                    >
+                      <div>
+                        <strong style={{ color: '#0f172a' }}>{item.codigo}</strong>{' '}
+                        <span style={{ backgroundColor: '#e0f2fe', color: '#0369a1', padding: '1px 6px', borderRadius: '4px', fontSize: '0.74rem', fontWeight: 'bold' }}>
+                          {item.gramaje}g
+                        </span>{' '}
+                        <span style={{ color: '#475569' }}>{item.nombre}</span>
+                        <div style={{ fontSize: '0.73rem', color: '#64748b' }}>
+                          {item.tipo_papel}{item.fabricante ? ` · ${item.fabricante}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => habilitarPapelDesdeCatalogo(item)}
+                        style={{ padding: '6px 12px', backgroundColor: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', whiteSpace: 'nowrap', fontSize: '0.78rem' }}
+                      >
+                        + Habilitar ({bobinaManual} mm)
+                      </button>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
         </div>
       )}
 
