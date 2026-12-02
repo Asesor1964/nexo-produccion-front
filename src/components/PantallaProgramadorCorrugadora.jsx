@@ -464,7 +464,22 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       try {
         const texto = String(textoRaw || '').replace(/^\uFEFF/, '');
         const todasLineas = texto.split(/\r\n|\n/).filter(l => l.trim());
-        const idxHeader = todasLineas.findIndex(l => l.includes(';'));
+        let idxHeader = todasLineas.findIndex(l => {
+          const low = l.toLowerCase();
+          return low.includes('disponible') && low.includes('ancho') && low.includes('gramaje');
+        });
+        if (idxHeader < 0) {
+          idxHeader = todasLineas.findIndex(l => {
+            const low = l.toLowerCase();
+            if (low.includes('procusto')) return false;
+            return (
+              (low.includes('liner.ext') && low.includes('clave')) ||
+              (low.includes('tipo de papel') && low.includes('stock')) ||
+              low.includes('planchas necesarias') ||
+              low.includes('corrugado')
+            );
+          });
+        }
         const lineas = idxHeader >= 0 ? todasLineas.slice(idxHeader) : todasLineas;
         if (lineas.length < 2) throw new Error('Archivo vacío');
 
@@ -1776,7 +1791,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                             style={{ padding: '4px 10px', backgroundColor: '#0369a1', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.75rem' }}
                           >
                             ➕ Cargar papel en tránsito (0 kg)
-                          </button>
+                          </button>      
                         </div>
                       </div>
                     )}
