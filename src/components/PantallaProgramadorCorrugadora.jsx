@@ -635,7 +635,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     });
     setPistasManuales(pistasMapeadas);
     setUsarPapelAlternativo(Boolean(prog.es_alternativa_manual));
-    setMotivoAlternativa(prog.motivo_alternativa || '');
+    setMotivoAlternativa(prog.motivo_alternativa || '');      
     setModoVista('MANUAL');
   };
 
@@ -1772,7 +1772,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                           </label>
                           <button
                             type="button"
-                            onClick={crearPapelEnTransito}
+                            onClick={() => { setBusquedaCatalogo(''); setModalTransitoAbierto(true); }}
                             style={{ padding: '4px 10px', backgroundColor: '#0369a1', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.75rem' }}
                           >
                             ➕ Cargar papel en tránsito (0 kg)
