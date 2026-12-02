@@ -576,8 +576,32 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           });
           const data = await res.json();
           alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
+        } else if (header.includes('disponible') && header.includes('ancho') && header.includes('gramaje')) {
+          const filasProcusto = lineas.slice(1).map(l => {
+            const c = l.split(';');
+            const cod = (c[0] || '').trim();
+            const desc = (c[3] || '').trim();
+            if (!cod || cod.toLowerCase().includes('código') || cod.toLowerCase().includes('codigo') || l.includes('Procusto')) {
+              return null;
+            }
+            return {
+              codigo: cod,
+              descripcion: desc,
+              ancho_mm: parseNumAR(c[4]),
+              gramaje: parseNumAR(c[5]),
+              disponible_kg: parseNumAR(c[11])
+            };
+          }).filter(x => x && x.codigo && x.ancho_mm > 0);
+
+          const res = await apiFetch('/api/corrugadora/importar-stock-procusto', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filas: filasProcusto })
+          });
+          const data = await res.json();
+          alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
         } else {
-          alert('⚠️ No se reconoció el formato. Subí CLAVES.csv, REGISTRO DE PAPELES.csv, RECETAS.csv, MACRO_BOBINAS.csv, TRAZADORES.csv o PENDIENTES DE CORRUGADORA.csv.');
+          alert('⚠️ No se reconoció el formato. Subí CLAVES.csv, REGISTRO DE PAPELES.csv, RECETAS.csv, MACRO_BOBINAS.csv, TRAZADORES.csv, PENDIENTES DE CORRUGADORA.csv o Reporte_Nomenclatura.csv.');
         }
         await cargarContexto();
       } catch (err) {
