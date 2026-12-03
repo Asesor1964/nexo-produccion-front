@@ -1026,12 +1026,43 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       .filter((c) => c.val)
       .map((c) => {
         const g = obtenerGramajePapel(c.val);
-        const efectivo = Math.round(g * c.factor);
+        const efectivo = Math.round(g * c.factor);     
         total += efectivo;
         return { ...c, gramaje: g, efectivo };
       });
 
     return { total, detalle };
+  };
+
+  const [planCompleto, setPlanCompleto] = useState(null);
+  const [calculandoPlan, setCalculandoPlan] = useState(false);
+
+  const armarPlanCompleto = async () => {
+    const elegidas = ordenesPendientes.filter(o => ordenesSeleccionadas.includes(o.numero_orden));
+    if (elegidas.length === 0) {
+      alert('⚠️ Tildá al menos un pedido en la columna izquierda para armar el Plan Completo.');
+      return;
+    }
+    setCalculandoPlan(true);
+    try {
+      const bobinasEnvio = bobinaForzada ? [Number(bobinaForzada)] : bobinasActivas;
+      const res = await apiFetch('/api/corrugadora/plan-completo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ordenes: elegidas,
+          bobinas: bobinasEnvio,
+          trim_maximo_pct: Number(trimMaximo) || 5.5
+        })
+      });
+      const data = await res.json();
+      if (res.ok) setPlanCompleto(data);
+      else alert('❌ ' + (data.error || 'No se pudo armar el plan completo'));
+    } catch (e) {
+      alert('❌ Error de conexión armando plan completo');
+    } finally {
+      setCalculandoPlan(false);
+    }
   };
 
   const pedidosFiltradosClave = pedidos.filter(p => {
@@ -1763,6 +1794,17 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   <button type="button" onClick={ejecutarCerebroIA} disabled={calculandoIA} style={{ padding: '9px 18px', backgroundColor: '#7c3aed', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.92rem' }}>
                     {calculandoIA ? '⏳ Calculando Trim...' : '⚡ Calcular Combinaciones Óptimas'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={armarPlanCompleto}
+                    disabled={calculandoPlan}
+                    style={{
+                      padding: '10px 16px', backgroundColor: '#7c3aed', color: '#fff',
+                      border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer'
+                    }}
+                  >
+                    {calculandoPlan ? '⏳ Simulando cascada...' : '🧠 Armar Plan Completo (100%+)'}
+                  </button>
                 </div>
 
                 {propuestasIA.length === 0 ? (
@@ -1773,6 +1815,46 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+
+                     {planCompleto && (
+  <div style={{ backgroundColor: '#faf5ff', border: '2px solid #7c3aed', borderRadius: '10px', padding: '14px', marginBottom: '16px' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+      <h4 style={{ margin: 0, color: '#5b21b6' }}>
+        🧠 Plan Completo en Cascada: {planCompleto.total_tramos} Tramos · {planCompleto.total_metros.toLocaleString('es-AR')} mts · Trim Global: {planCompleto.trim_global_pct}%
+      </h4>
+      <button type="button" onClick={() => setPlanCompleto(null)} style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 'bold', cursor: 'pointer' }}>
+        ✖ Cerrar
+      </button>
+    </div>
+
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
+      {planCompleto.resumen_pedidos.map(r => (
+        <span key={r.numero_orden} style={{
+          fontSize: '0.76rem', fontWeight: 'bold', padding: '3px 8px', borderRadius: '12px',
+          backgroundColor: r.cumplimiento_pct <= r.tope_pct ? '#dcfce7' : '#fef3c7',
+          color: r.cumplimiento_pct <= r.tope_pct ? '#15803d' : '#b45309'
+        }}>
+          #{r.numero_orden}: {r.cumplimiento_pct}% (tope {r.tope_pct}%)
+        </span>
+      ))}
+    </div>
+
+    {planCompleto.tramos.map(t => (
+      <div key={t.tramo} style={{ backgroundColor: '#fff', border: '1px solid #ddd6fe', borderRadius: '8px', padding: '8px 12px', marginBottom: '6px', fontSize: '0.84rem' }}>
+        <strong>Tramo {t.tramo}:</strong> Bobina <strong>{t.ancho_bobina_mm} mm</strong> · Trim <strong>{t.trim_mm} mm ({t.trim_porcentaje}%)</strong> · <strong>{t.metros_lineales.toLocaleString('es-AR')} mts</strong>
+        {t.fusiona_cierre && <span style={{ marginLeft: '8px', backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>🎯 Cierre Fusionado</span>}
+        <div style={{ color: '#334155', marginTop: '4px' }}>
+          {t.pistas.map((p, idx) => (
+            <span key={idx} style={{ marginRight: '14px' }}>
+              • <strong>#{p.numero_orden}</strong> ({p.salidas}×{p.ancho_mm}mm) → {p.planchas_tirada.toLocaleString('es-AR')} pl. (acum. {p.cumplimiento_acum_pct}%)
+            </span>
+          ))}
+        </div>
+      </div>
+    ))}
+  </div>
+)}
+
                     {propuestasIA.map((prop, idx) => (
                       <div key={idx} style={{ border: '2px solid #e2e8f0', borderRadius: '10px', padding: '12px 14px', backgroundColor: idx === 0 ? '#f0fdf4' : '#fff' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
