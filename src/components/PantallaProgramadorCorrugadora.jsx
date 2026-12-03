@@ -1038,9 +1038,13 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [calculandoPlan, setCalculandoPlan] = useState(false);
 
   const armarPlanCompleto = async () => {
-    // 👇 Verificá si tu lista de pedidos de la izquierda se llama "ordenes" (si se llama distinto, ej. "pendientes" o "pedidos", cambiá solo esa palabra)
-    const listaBase = typeof ordenes !== 'undefined' ? ordenes : [];
-    const elegidas = listaBase.filter(o => ordenesSeleccionadasIA.includes(o.numero_orden));
+    const elegidas = pedidosFiltradosClave
+      .filter(o => ordenesSeleccionadasIA.includes(Number(o.numero_orden)))
+      .map(o => ({
+        ...o,
+        planchas_necesarias: Number(o.cantidad_pendiente) || Number(o.planchas_necesarias) || 0,
+        cantidad_cajas: Number(o.cantidad_pendiente) || Number(o.planchas_originales) || 0
+      }));
 
     if (elegidas.length === 0) {
       alert('⚠️ Tildá al menos un pedido en la columna izquierda para armar el Plan Completo.');
