@@ -986,6 +986,54 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     } catch (e) {}
   };
 
+  const obtenerGramajePapel = (valor) => {
+    if (!valor) return 0;
+    const v = String(valor).trim().toUpperCase();
+    const matchCat = (catalogoPapeles || []).find(
+      (c) =>
+        String(c.codigo || '').trim().toUpperCase() === v ||
+        `${c.codigo} · ${c.gramaje}g`.toUpperCase() === v
+    );
+    if (matchCat && Number(matchCat.gramaje) > 0) return Number(matchCat.gramaje);
+    const numMatch = v.match(/(\d{2,3})\s*G/i);
+    return numMatch ? Number(numMatch[1]) : 0;
+  };
+
+  const calcularResumenGramajeClave = (claveObj) => {
+    if (!claveObj) return { total: 0, detalle: [] };
+    const onda = String(claveObj.onda || (claveObj.es_doble_onda ? 'CB' : 'C')).toUpperCase();
+    const esDoble = Boolean(claveObj.es_doble_onda || onda === 'CB' || onda === 'CE');
+
+    const factorOnda1 = onda === 'B' ? 1.35 : onda === 'E' ? 1.25 : 1.42; // C, CB, CE arrancan con C (1.42)
+    const factorOnda2 = onda === 'CE' ? 1.25 : 1.35;                       // CE usa Micro E (1.25), CB usa B (1.35)
+
+    const capas = [
+      { nombre: 'Liner Ext', val: claveObj.liner_ext_ideal, factor: 1 },
+      { nombre: 'Onda 1', val: claveObj.medium_ideal, factor: factorOnda1 }
+    ];
+
+    if (esDoble) {
+      capas.push({ nombre: 'Entretapa', val: claveObj.entretapa_ideal, factor: 1 });
+      capas.push({ nombre: 'Onda 2', val: claveObj.onda2_ideal, factor: factorOnda2 });
+    }
+    if (claveObj.es_dual_arch) {
+      capas.push({ nombre: 'Dual Arch', val: claveObj.onda_refuerzo_ideal, factor: factorOnda2 });
+    }
+    capas.push({ nombre: 'Liner Int', val: claveObj.liner_int_ideal, factor: 1 });
+
+    let total = 0;
+    const detalle = capas
+      .filter((c) => c.val)
+      .map((c) => {
+        const g = obtenerGramajePapel(c.val);
+        const efectivo = Math.round(g * c.factor);
+        total += efectivo;
+        return { ...c, gramaje: g, efectivo };
+      });
+
+    return { total, detalle };
+  };
+
   const pedidosFiltradosClave = pedidos.filter(p => {
     if (!esClaveCorrugadoraConversion(p.clave_material)) return false;
     if (!claveSeleccionada) return true;
@@ -1248,6 +1296,14 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
             {claveEditando && (
               <form onSubmit={guardarMatrizClave}>
+                <datalist id="catalogo-oficial-procusto">
+                  {(catalogoPapeles || []).map((c) => (
+                    <option key={c.codigo} value={c.codigo}>
+                      {c.gramaje}g · {c.nombre} ({c.tipo_papel})
+                    </option>
+                  ))}
+                </datalist>
+
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
                   <h4 style={{ margin: 0 }}>Editando Clave: <span style={{ color: '#d97706' }}>{claveEditando.clave}</span></h4>
                   <label style={{ fontSize: '0.84rem', fontWeight: 'bold', color: '#7c3aed', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -1256,10 +1312,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                       checked={Boolean(claveEditando.es_dual_arch)}
                       onChange={e => {
                         const checked = e.target.checked;
+                        const yaEsDoble = claveEditando.onda === 'CB' || claveEditando.onda === 'CE';
                         setClaveEditando({
                           ...claveEditando,
                           es_dual_arch: checked,
-                          ...(checked ? { onda: 'CB', es_doble_onda: true } : {})
+                          ...(checked ? { onda: yaEsDoble ? claveEditando.onda : 'CB', es_doble_onda: true } : {})
                         });
                       }}
                     />
@@ -1274,40 +1331,43 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                       value={claveEditando.onda || (claveEditando.es_doble_onda ? 'CB' : 'C')}
                       onChange={e => {
                         const nuevaOnda = e.target.value;
+                        const esDoble = nuevaOnda === 'CB' || nuevaOnda === 'CE';
                         setClaveEditando({
                           ...claveEditando,
                           onda: nuevaOnda,
-                          es_doble_onda: nuevaOnda === 'CB'
+                          es_doble_onda: esDoble,
+                          ...(!esDoble ? { es_dual_arch: false } : {})
                         });
                       }}
                       style={{ width: '100%', padding: '7px', borderRadius: '5px', border: '1px solid #cbd5e1', fontWeight: 'bold' }}
                     >
                       <option value="B">Onda B (3 papeles)</option>
                       <option value="C">Onda C (3 papeles)</option>
-                      <option value="CB">Doble Onda CB (5 papeles)</option>
                       <option value="E">Micro Onda E (3 papeles)</option>
+                      <option value="CB">Doble Onda CB (5 papeles)</option>
+                      <option value="CE">Doble Onda CE · Micro (5 papeles)</option>
                     </select>
                   </div>
 
                   <div>
                     <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>1. Liner Exterior Ideal:</label>
-                    <input type="text" value={claveEditando.liner_ext_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, liner_ext_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box' }} />
+                    <input type="text" list="catalogo-oficial-procusto" value={claveEditando.liner_ext_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, liner_ext_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box' }} />
                   </div>
 
                   <div>
                     <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>2. Onda 1 / Medium Ideal:</label>
-                    <input type="text" value={claveEditando.medium_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, medium_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box' }} />
+                    <input type="text" list="catalogo-oficial-procusto" value={claveEditando.medium_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, medium_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box' }} />
                   </div>
 
-                  {(claveEditando.es_doble_onda || claveEditando.onda === 'CB') && (
+                  {(claveEditando.es_doble_onda || claveEditando.onda === 'CB' || claveEditando.onda === 'CE') && (
                     <>
                       <div>
                         <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>3. Entretapa Ideal:</label>
-                        <input type="text" value={claveEditando.entretapa_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, entretapa_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box' }} />
+                        <input type="text" list="catalogo-oficial-procusto" value={claveEditando.entretapa_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, entretapa_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box' }} />
                       </div>
                       <div>
                         <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>4. Onda 2 Ideal:</label>
-                        <input type="text" value={claveEditando.onda2_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, onda2_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box' }} />
+                        <input type="text" list="catalogo-oficial-procusto" value={claveEditando.onda2_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, onda2_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box' }} />
                       </div>
                     </>
                   )}
@@ -1315,15 +1375,55 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   {claveEditando.es_dual_arch && (
                     <div>
                       <label style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#7c3aed' }}>5. ⚡ Refuerzo Onda 2 (Dual Arch):</label>
-                      <input type="text" placeholder="Ej: ONDA 110g / SEMIQ 125g" value={claveEditando.onda_refuerzo_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, onda_refuerzo_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box', border: '2px solid #7c3aed', borderRadius: '4px' }} />
+                      <input type="text" list="catalogo-oficial-procusto" placeholder="Ej: OE11 RAI / O04 RAI" value={claveEditando.onda_refuerzo_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, onda_refuerzo_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box', border: '2px solid #7c3aed', borderRadius: '4px' }} />
                     </div>
                   )}
 
                   <div>
                     <label style={{ fontSize: '0.8rem', fontWeight: 'bold' }}>Liner Interior Ideal:</label>
-                    <input type="text" value={claveEditando.liner_int_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, liner_int_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box' }} />
+                    <input type="text" list="catalogo-oficial-procusto" value={claveEditando.liner_int_ideal || ''} onChange={e => setClaveEditando({ ...claveEditando, liner_int_ideal: e.target.value })} style={{ width: '100%', padding: '7px', boxSizing: 'border-box' }} />
                   </div>
                 </div>
+
+                {(() => {
+                  const resG = calcularResumenGramajeClave(claveEditando);
+                  const kgPor1000m2050 = Math.round(2.05 * 1000 * (resG.total / 1000));
+                  return (
+                    <div style={{
+                      marginBottom: '12px', padding: '10px 14px', borderRadius: '8px',
+                      backgroundColor: resG.total > 0 ? '#f0fdf4' : '#fffbeb',
+                      border: `1px solid ${resG.total > 0 ? '#86efac' : '#fde68a'}`,
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px'
+                    }}>
+                      <div style={{ fontSize: '0.84rem', color: '#0f172a' }}>
+                        <strong>⚖️ Gramaje Efectivo Calculado:</strong>{' '}
+                        {resG.total > 0 ? (
+                          <span style={{ color: '#15803d', fontWeight: 'bold', fontSize: '0.98rem' }}>
+                            {resG.total} g/m²
+                          </span>
+                        ) : (
+                          <span style={{ color: '#b45309' }}>
+                            Elegí códigos de Procusto (ej: OE11 RAI, B01 TUC) para calcular el peso real
+                          </span>
+                        )}
+                        {resG.detalle.length > 0 && (
+                          <div style={{ fontSize: '0.75rem', color: '#475569', marginTop: '3px' }}>
+                            {resG.detalle.map((d, i) => (
+                              <span key={i} style={{ marginRight: '10px' }}>
+                                {d.nombre}: <strong>{d.val}</strong> ({d.gramaje > 0 ? `${d.gramaje}g × ${d.factor} = ${d.efectivo}g` : 'sin gramaje'})
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      {resG.total > 0 && (
+                        <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#0369a1', backgroundColor: '#e0f2fe', padding: '4px 10px', borderRadius: '6px' }}>
+                          📏 Ref. 1.000 mts (2050 mm) ≈ {kgPor1000m2050.toLocaleString('es-AR')} kg
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', marginBottom: '12px' }}>
                   <label style={{ fontSize: '0.84rem', fontWeight: 'bold', display: 'block', marginBottom: '6px' }}>
@@ -1494,7 +1594,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                             style={{ padding: '3px 7px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 'bold', cursor: 'pointer' }}
                           >
                             ✓ Cumplido
-                          </button>
+                          </button>                  
                         </div>
                       </div>
                     </div>
