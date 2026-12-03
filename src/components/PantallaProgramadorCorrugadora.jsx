@@ -1038,26 +1038,34 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [calculandoPlan, setCalculandoPlan] = useState(false);
 
   const armarPlanCompleto = async () => {
-    const elegidas = ordenesPendientes.filter(o => ordenesSeleccionadas.includes(o.numero_orden));
+    // 👇 Verificá si tu lista de pedidos de la izquierda se llama "ordenes" (si se llama distinto, ej. "pendientes" o "pedidos", cambiá solo esa palabra)
+    const listaBase = typeof ordenes !== 'undefined' ? ordenes : [];
+    const elegidas = listaBase.filter(o => ordenesSeleccionadasIA.includes(o.numero_orden));
+
     if (elegidas.length === 0) {
       alert('⚠️ Tildá al menos un pedido en la columna izquierda para armar el Plan Completo.');
       return;
     }
+
     setCalculandoPlan(true);
+    setModoVista('IA');
     try {
-      const bobinasEnvio = bobinaForzada ? [Number(bobinaForzada)] : bobinasActivas;
+      const bobinasEnvio = forzarAnchoBobina ? [Number(forzarAnchoBobina)] : anchosActivos;
       const res = await apiFetch('/api/corrugadora/plan-completo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ordenes: elegidas,
           bobinas: bobinasEnvio,
-          trim_maximo_pct: Number(trimMaximo) || 5.5
+          trim_maximo_pct: Number(trimMaxPct) || 5.5
         })
       });
       const data = await res.json();
-      if (res.ok) setPlanCompleto(data);
-      else alert('❌ ' + (data.error || 'No se pudo armar el plan completo'));
+      if (res.ok) {
+        setPlanCompleto(data);
+      } else {
+        alert('❌ ' + (data.error || 'No se pudo armar el plan completo'));
+      }
     } catch (e) {
       alert('❌ Error de conexión armando plan completo');
     } finally {
