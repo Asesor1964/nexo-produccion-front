@@ -2,16 +2,16 @@ import { useState, useEffect } from 'react';
 import { apiFetch } from '../services/api';
 import { imprimirOrdenesCorrugado } from '../utils/imprimirOrdenCorrugado';
 
-export default function PantallaProgramadorCorrugadora({ onIrAStock }) {   
+export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [anchos, setAnchos] = useState([]);
   const [claves, setClaves] = useState([]);
   const [pedidos, setPedidos] = useState([]);
   const [programas, setProgramas] = useState([]);
-  const [papelesStock, setPapelesStock] = useState([]);  
+  const [papelesStock, setPapelesStock] = useState([]);
   const [catalogoPapeles, setCatalogoPapeles] = useState([]);
   const [modalTransitoAbierto, setModalTransitoAbierto] = useState(false);
   const [busquedaCatalogo, setBusquedaCatalogo] = useState('');
-  const [recetasFormulas, setRecetasFormulas] = useState([]);   
+  const [recetasFormulas, setRecetasFormulas] = useState([]);
   const [origenPedidos, setOrigenPedidos] = useState('');
   const [importandoCSV, setImportandoCSV] = useState(false);
   const [cargando, setCargando] = useState(true);
@@ -25,9 +25,12 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [forzarOrdenId, setForzarOrdenId] = useState('');
   const [forzarAnchoBobina, setForzarAnchoBobina] = useState('');
 
-  // Propuestas calculadas por la IA
+  // Propuestas calculadas por la IA y Plan Completo en Cascada
   const [propuestasIA, setPropuestasIA] = useState([]);
   const [calculandoIA, setCalculandoIA] = useState(false);
+  const [planCompleto, setPlanCompleto] = useState(null);
+  const [calculandoPlan, setCalculandoPlan] = useState(false);
+  const [tramosPlanAprobados, setTramosPlanAprobados] = useState([]);
 
   // 🛠️ MESA DE FORZADO / OVERRIDE MANUAL & EDICIÓN DE COLA
   const [modoVista, setModoVista] = useState('IA'); // 'IA' | 'MANUAL' | 'COLA' | 'MATRIZ_CLAVES'
@@ -115,7 +118,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   };
 
   useEffect(() => {
-    cargarContexto(); 
+    cargarContexto();
   }, []);
 
   const anchosActivos = anchos.filter(a => a.activo).map(a => a.ancho_mm);
@@ -217,7 +220,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     )[0];
   };
 
-  const formatearPapelAsignado = (obj) => {     
+  const formatearPapelAsignado = (obj) => {
     if (!obj) return null;
     return {
       codigo: obj.codigo,
@@ -273,7 +276,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const aplicarFormulaReceta = (formulaId) => {
     const f = formulasClaveActual.find(x => String(x.id) === String(formulaId));
     if (!f) return;
-                                                      
+
     const nuevaSeleccion = {
       liner_ext: buscarBobinaEnStockPorToken(f.liner_ext),
       onda_1: buscarBobinaEnStockPorToken(f.onda_1),
@@ -307,7 +310,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       return (a.prioridad_secuencia || 999) - (b.prioridad_secuencia || 999) || a.id - b.id;
     });
 
-    const calcularCumplimientoCola = (pista) => {
+  const calcularCumplimientoCola = (pista) => {
     const numOrden = Number(pista?.numero_orden);
     if (!numOrden) return null;
 
@@ -329,7 +332,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       }, 0);
       return acc + sumaProg;
     }, 0);
-                                             
+
     if (requerida > 0) {
       const pctCola = Math.round((planchasEnCola / requerida) * 100);
       const pctTirada = Math.round((planchasTirada / requerida) * 100);
@@ -347,10 +350,12 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const toggleClaveSeleccionada = (clave) => {
     setForzarOrdenId('');
     setPropuestasIA([]);
+    setPlanCompleto(null);
+    setTramosPlanAprobados([]);
 
     if (claveSeleccionada === clave) {
       if (clavesCompatiblesExtra.length > 0) {
-        const [nuevaPrincipal, ...resto] = clavesCompatiblesExtra;   
+        const [nuevaPrincipal, ...resto] = clavesCompatiblesExtra;
         setClaveSeleccionada(nuevaPrincipal);
         setClavesCompatiblesExtra(resto);
       }
@@ -674,7 +679,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     });
     setPistasManuales(pistasMapeadas);
     setUsarPapelAlternativo(Boolean(prog.es_alternativa_manual));
-    setMotivoAlternativa(prog.motivo_alternativa || '');      
+    setMotivoAlternativa(prog.motivo_alternativa || '');
     setModoVista('MANUAL');
   };
 
@@ -892,8 +897,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   };
 
   const aprobarTirada = async (datosTirada) => {
+    const claveFinal = datosTirada.clave_material || datosTirada.pistas?.[0]?.clave_material || claveSeleccionada || '';
+    const payloadBase = { ...datosTirada, clave_material: claveFinal };
+
     let portabobinasPayload = null;
-    let papelFinal = `IDEAL (${datosTirada.clave_material}): ${infoClaveActual?.liner_ext_ideal || 'Estándar'}`;
+    let papelFinal = `IDEAL (${claveFinal}): ${infoClaveActual?.liner_ext_ideal || 'Estándar'}`;
 
     if (usarPapelAlternativo) {
       const buscarPapel = (cod) => papelesStock.find(p => p.codigo === cod) || null;
@@ -909,7 +917,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
       if (Object.keys(seleccionados).length === 0) {
         alert('⚠️ Elegí al menos un papel real en los desplegables de Portabobinas o destildá "Usar Papel Alternativo".');
-        return;
+        return false;
       }
 
       portabobinasPayload = seleccionados;
@@ -918,7 +926,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         .join(' | ');
     } else {
       // Auto-asignar bobinas reales del stock (código + fabricante) según RECETAS.csv / CLAVES.csv
-      portabobinasPayload = resolverPortabobinasDesdeStock(datosTirada.clave_material);
+      portabobinasPayload = resolverPortabobinasDesdeStock(claveFinal);
       if (portabobinasPayload) {
         papelFinal = Object.values(portabobinasPayload).map(v => v.codigo).join(' - ');
       }
@@ -927,12 +935,12 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     const esEdicion = Boolean(editandoProgramaId && modoVista === 'MANUAL');
     const confirmar = window.confirm(
       `${esEdicion ? '💾 ¿Guardar cambio de combinación en esta tirada?' : '🚀 ¿Confirmás programar esta tirada en Corrugadora?'}\n\n` +
-      `• Bobina Madre: ${datosTirada.ancho_bobina_mm} mm\n` +
-      `• Trim / Refile: ${datosTirada.trim_mm} mm (${datosTirada.trim_porcentaje}%)\n` +
-      `• Corrida: ${datosTirada.metros_lineales} metros lineales\n` +
+      `• Bobina Madre: ${payloadBase.ancho_bobina_mm} mm\n` +
+      `• Trim / Refile: ${payloadBase.trim_mm} mm (${payloadBase.trim_porcentaje}%)\n` +
+      `• Corrida: ${payloadBase.metros_lineales} metros lineales\n` +
       `• Papel: ${papelFinal}`
     );
-    if (!confirmar) return;
+    if (!confirmar) return false;
 
     try {
       const url = esEdicion ? `/api/corrugadora/programas/${editandoProgramaId}` : '/api/corrugadora/aprobar-tirada';
@@ -942,7 +950,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...datosTirada,
+          ...payloadBase,
           papel_utilizado: papelFinal,
           es_alternativa_manual: usarPapelAlternativo,
           motivo_alternativa: motivoAlternativa,
@@ -961,11 +969,14 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         setUsarDualArch(false);
 
         cargarContexto();
+        return true;
       } else {
         alert(`❌ Error: ${data.error}`);
+        return false;
       }
     } catch (error) {
       alert('❌ Error de conexión con el servidor.');
+      return false;
     }
   };
 
@@ -1026,7 +1037,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       .filter((c) => c.val)
       .map((c) => {
         const g = obtenerGramajePapel(c.val);
-        const efectivo = Math.round(g * c.factor);     
+        const efectivo = Math.round(g * c.factor);
         total += efectivo;
         return { ...c, gramaje: g, efectivo };
       });
@@ -1034,8 +1045,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     return { total, detalle };
   };
 
-  const [planCompleto, setPlanCompleto] = useState(null);
-  const [calculandoPlan, setCalculandoPlan] = useState(false);
+  const pedidosFiltradosClave = pedidos.filter(p => {
+    if (!esClaveCorrugadoraConversion(p.clave_material)) return false;
+    if (!claveSeleccionada) return true;
+    return p.clave_material === claveSeleccionada || clavesCompatiblesExtra.includes(p.clave_material);
+  });
 
   const armarPlanCompleto = async () => {
     const elegidas = pedidosFiltradosClave
@@ -1067,6 +1081,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       const data = await res.json();
       if (res.ok) {
         setPlanCompleto(data);
+        setTramosPlanAprobados([]);
       } else {
         alert('❌ ' + (data.error || 'No se pudo armar el plan completo'));
       }
@@ -1076,12 +1091,6 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       setCalculandoPlan(false);
     }
   };
-
-  const pedidosFiltradosClave = pedidos.filter(p => {
-    if (!esClaveCorrugadoraConversion(p.clave_material)) return false;
-    if (!claveSeleccionada) return true;
-    return p.clave_material === claveSeleccionada || clavesCompatiblesExtra.includes(p.clave_material);
-  });
 
   const colorTrim = (pct) => {
     if (pct < 0) return '#dc2626';
@@ -1270,7 +1279,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                                 style={{
                                   ...badgeStyle,
                                   padding: '1px 6px',
-                                  borderRadius: '10px',       
+                                  borderRadius: '10px',
                                   fontSize: '0.73rem',
                                   fontWeight: 'bold'
                                 }}
@@ -1524,7 +1533,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                 <strong style={{ color: '#92400e' }}>
                   🔗 Mezclando {1 + clavesCompatiblesExtra.length} claves ({[claveSeleccionada, ...clavesCompatiblesExtra].join(' + ')})
                 </strong>
-                <button type="button" onClick={() => { setClavesCompatiblesExtra([]); setOrdenesSeleccionadasIA([]); setPropuestasIA([]); }} style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.75rem' }}>
+                <button type="button" onClick={() => { setClavesCompatiblesExtra([]); setOrdenesSeleccionadasIA([]); setPropuestasIA([]); setPlanCompleto(null); setTramosPlanAprobados([]); }} style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.75rem' }}>
                   ✖ Solo 1
                 </button>
               </div>
@@ -1637,7 +1646,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                             style={{ padding: '3px 7px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 'bold', cursor: 'pointer' }}
                           >
                             ✓ Cumplido
-                          </button>                  
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -1740,7 +1749,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
                             <button
                               type="button"
-                               onClick={() => { setBusquedaCatalogo(''); setModalTransitoAbierto(true); }}
+                              onClick={() => { setBusquedaCatalogo(''); setModalTransitoAbierto(true); }}
                               style={{ padding: '4px 10px', backgroundColor: '#0369a1', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.76rem' }}
                             >
                               ➕ Cargar papel recién llegado / en tránsito
@@ -1811,7 +1820,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                     onClick={armarPlanCompleto}
                     disabled={calculandoPlan}
                     style={{
-                      padding: '10px 16px', backgroundColor: '#7c3aed', color: '#fff',
+                      padding: '10px 16px', backgroundColor: '#5b21b6', color: '#fff',
                       border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer'
                     }}
                   >
@@ -1819,54 +1828,119 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   </button>
                 </div>
 
-                {propuestasIA.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '3rem 1rem', color: '#64748b' }}>
-                    <div style={{ fontSize: '3rem', marginBottom: '8px' }}>🤖</div>
-                    <h4 style={{ margin: '0 0 6px 0', color: '#334155' }}>Listo para optimizar {[claveSeleccionada, ...clavesCompatiblesExtra].filter(Boolean).join(' + ')}</h4>
-                    <p style={{ margin: 0, fontSize: '0.88rem' }}>Presioná <strong>"Calcular Combinaciones Óptimas"</strong> para cruzar bobinas, slitter (máx. 5) y guillotina (máx. 2).</p>
+                {/* PANEL PLAN COMPLETO EN CASCADA (SIEMPRE VISIBLE AL CALCULAR) */}
+                {planCompleto && (
+                  <div style={{ backgroundColor: '#faf5ff', border: '2px solid #7c3aed', borderRadius: '10px', padding: '14px', marginBottom: '16px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                      <h4 style={{ margin: 0, color: '#5b21b6' }}>
+                        🧠 Plan Completo en Cascada: {planCompleto.total_tramos} Tramos · {planCompleto.total_metros.toLocaleString('es-AR')} mts · Trim Global: {planCompleto.trim_global_pct}%
+                      </h4>
+                      <button type="button" onClick={() => { setPlanCompleto(null); setTramosPlanAprobados([]); }} style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 'bold', cursor: 'pointer' }}>
+                        ✖ Cerrar
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
+                      {planCompleto.resumen_pedidos.map(r => (
+                        <span key={r.numero_orden} style={{
+                          fontSize: '0.76rem', fontWeight: 'bold', padding: '3px 8px', borderRadius: '12px',
+                          backgroundColor: r.cumplimiento_pct <= r.tope_pct ? '#dcfce7' : '#fef3c7',
+                          color: r.cumplimiento_pct <= r.tope_pct ? '#15803d' : '#b45309'
+                        }}>
+                          #{r.numero_orden}: {r.cumplimiento_pct}% (tope {r.tope_pct}%)
+                        </span>
+                      ))}
+                    </div>
+
+                    {planCompleto.tramos.map(t => {
+                      const yaAprobado = tramosPlanAprobados.includes(t.tramo);
+                      return (
+                        <div
+                          key={t.tramo}
+                          style={{
+                            backgroundColor: yaAprobado ? '#f0fdf4' : '#fff',
+                            border: yaAprobado ? '1px solid #86efac' : '1px solid #ddd6fe',
+                            borderRadius: '8px',
+                            padding: '8px 12px',
+                            marginBottom: '6px',
+                            fontSize: '0.84rem'
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                            <div>
+                              <strong>Tramo {t.tramo}:</strong> Bobina <strong>{t.ancho_bobina_mm} mm</strong> · Trim <strong>{t.trim_mm} mm ({t.trim_porcentaje}%)</strong> · <strong>{t.metros_lineales.toLocaleString('es-AR')} mts</strong>
+                              {t.fusiona_cierre && (
+                                <span style={{ marginLeft: '8px', backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
+                                  🎯 Cierre Fusionado
+                                </span>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                onClick={() => llevarPropuestaAMesaManual(t)}
+                                style={{
+                                  padding: '4px 8px',
+                                  backgroundColor: '#e0f2fe',
+                                  color: '#0369a1',
+                                  border: '1px solid #0284c7',
+                                  borderRadius: '6px',
+                                  fontWeight: 'bold',
+                                  fontSize: '0.75rem',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                ✏️ Mesa
+                              </button>
+                              <button
+                                type="button"
+                                disabled={yaAprobado}
+                                onClick={async () => {
+                                  const ok = await aprobarTirada(t);
+                                  if (ok) {
+                                    setTramosPlanAprobados(prev => [...prev, t.tramo]);
+                                  }
+                                }}
+                                style={{
+                                  padding: '4px 10px',
+                                  backgroundColor: yaAprobado ? '#86efac' : '#16a34a',
+                                  color: yaAprobado ? '#14532d' : '#fff',
+                                  border: 'none',
+                                  borderRadius: '6px',
+                                  fontWeight: 'bold',
+                                  fontSize: '0.76rem',
+                                  cursor: yaAprobado ? 'default' : 'pointer'
+                                }}
+                              >
+                                {yaAprobado ? '✅ Aprobado' : '🚀 Aprobar Tramo'}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div style={{ color: '#334155', marginTop: '4px' }}>
+                            {t.pistas.map((p, idx) => (
+                              <span key={idx} style={{ marginRight: '14px' }}>
+                                • <strong>#{p.numero_orden}</strong> ({p.salidas}×{p.ancho_mm}mm) → {p.planchas_tirada.toLocaleString('es-AR')} pl. (acum. {p.cumplimiento_acum_pct}%)
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
+                )}
+
+                {propuestasIA.length === 0 ? (
+                  !planCompleto && (
+                    <div style={{ textAlign: 'center', padding: '3rem 1rem', color: '#64748b' }}>
+                      <div style={{ fontSize: '3rem', marginBottom: '8px' }}>🤖</div>
+                      <h4 style={{ margin: '0 0 6px 0', color: '#334155' }}>Listo para optimizar {[claveSeleccionada, ...clavesCompatiblesExtra].filter(Boolean).join(' + ')}</h4>
+                      <p style={{ margin: 0, fontSize: '0.88rem' }}>Presioná <strong>"Calcular Combinaciones Óptimas"</strong> o <strong>"Armar Plan Completo (100%+)"</strong>.</p>
+                    </div>
+                  )
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-
-                     {planCompleto && (
-  <div style={{ backgroundColor: '#faf5ff', border: '2px solid #7c3aed', borderRadius: '10px', padding: '14px', marginBottom: '16px' }}>
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-      <h4 style={{ margin: 0, color: '#5b21b6' }}>
-        🧠 Plan Completo en Cascada: {planCompleto.total_tramos} Tramos · {planCompleto.total_metros.toLocaleString('es-AR')} mts · Trim Global: {planCompleto.trim_global_pct}%
-      </h4>
-      <button type="button" onClick={() => setPlanCompleto(null)} style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 'bold', cursor: 'pointer' }}>
-        ✖ Cerrar
-      </button>
-    </div>
-
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
-      {planCompleto.resumen_pedidos.map(r => (
-        <span key={r.numero_orden} style={{
-          fontSize: '0.76rem', fontWeight: 'bold', padding: '3px 8px', borderRadius: '12px',
-          backgroundColor: r.cumplimiento_pct <= r.tope_pct ? '#dcfce7' : '#fef3c7',
-          color: r.cumplimiento_pct <= r.tope_pct ? '#15803d' : '#b45309'
-        }}>
-          #{r.numero_orden}: {r.cumplimiento_pct}% (tope {r.tope_pct}%)
-        </span>
-      ))}
-    </div>
-
-    {planCompleto.tramos.map(t => (
-      <div key={t.tramo} style={{ backgroundColor: '#fff', border: '1px solid #ddd6fe', borderRadius: '8px', padding: '8px 12px', marginBottom: '6px', fontSize: '0.84rem' }}>
-        <strong>Tramo {t.tramo}:</strong> Bobina <strong>{t.ancho_bobina_mm} mm</strong> · Trim <strong>{t.trim_mm} mm ({t.trim_porcentaje}%)</strong> · <strong>{t.metros_lineales.toLocaleString('es-AR')} mts</strong>
-        {t.fusiona_cierre && <span style={{ marginLeft: '8px', backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>🎯 Cierre Fusionado</span>}
-        <div style={{ color: '#334155', marginTop: '4px' }}>
-          {t.pistas.map((p, idx) => (
-            <span key={idx} style={{ marginRight: '14px' }}>
-              • <strong>#{p.numero_orden}</strong> ({p.salidas}×{p.ancho_mm}mm) → {p.planchas_tirada.toLocaleString('es-AR')} pl. (acum. {p.cumplimiento_acum_pct}%)
-            </span>
-          ))}
-        </div>
-      </div>
-    ))}
-  </div>
-)}
-
                     {propuestasIA.map((prop, idx) => (
                       <div key={idx} style={{ border: '2px solid #e2e8f0', borderRadius: '10px', padding: '12px 14px', backgroundColor: idx === 0 ? '#f0fdf4' : '#fff' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
@@ -1874,14 +1948,14 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                             <span style={{ backgroundColor: '#4c1d95', color: '#fff', padding: '3px 9px', borderRadius: '12px', fontSize: '0.78rem', fontWeight: 'bold' }}>Score IA: {prop.score_ia}/100</span>
                             {prop.requiere_retroceso_corte && (
                               <span style={{ backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #f59e0b', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
-                               ✂️ 6 salidas · Requiere Retroceso de Corte
+                                ✂️ 6 salidas · Requiere Retroceso de Corte
                               </span>
-                           )}
+                            )}
                             {prop.incluye_orden_pivote && (
                               <span style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #38bdf8', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
-                               🔗 Orden Pivote (Cascada)
+                                🔗 Orden Pivote (Cascada)
                               </span>
-                           )}
+                            )}
                             <strong style={{ fontSize: '1.05rem', color: '#0f172a' }}>Bobina {prop.ancho_bobina_mm} mm</strong>
                             <span style={{ color: colorTrim(prop.trim_porcentaje), fontWeight: 'bold', fontSize: '0.9rem' }}>· Trim: {prop.trim_mm} mm ({prop.trim_porcentaje}%)</span>
                             <span style={{ color: '#0284c7', fontWeight: 'bold', fontSize: '0.9rem' }}>· Corrida: {prop.metros_lineales} mts</span>
@@ -1913,7 +1987,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                       </div>
                     ))}
                   </div>
-                )}                 
+                )}
               </>
             )}
 
@@ -2009,7 +2083,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                             style={{ padding: '4px 10px', backgroundColor: '#0369a1', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.75rem' }}
                           >
                             ➕ Cargar papel en tránsito (0 kg)
-                          </button>      
+                          </button>
                         </div>
                       </div>
                     )}
