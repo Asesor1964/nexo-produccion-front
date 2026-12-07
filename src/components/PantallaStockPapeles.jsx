@@ -270,13 +270,6 @@ export default function PantallaStockPapeles() {
           >
             📜 Movimientos y Consumos ({movimientos.length})
           </button>
-          <label style={{
-            padding: '9px 14px', borderRadius: '8px', backgroundColor: '#0f172a', color: '#38bdf8',
-            fontWeight: 'bold', cursor: 'pointer', fontSize: '0.86rem', display: 'flex', alignItems: 'center'
-          }}>
-            {importandoCSV ? '⏳ Importando...' : '📥 Importar Procusto / MACRO (.csv)'}
-            <input type="file" accept=".csv" disabled={importandoCSV} onChange={handleImportarStockCSV} style={{ display: 'none' }} />
-          </label>
           <button
             onClick={cargarStock}
             style={{ padding: '9px 14px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', fontWeight: 'bold', cursor: 'pointer' }}
