@@ -1031,8 +1031,12 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       capas.push({ nombre: 'Onda 2', val: claveObj.onda2_ideal, factor: factorOnda2 });
     }
     if (claveObj.es_dual_arch) {
-      capas.push({ nombre: 'Dual Arch', val: claveObj.onda_refuerzo_ideal, factor: factorOnda2 });
-    }
+  capas.push({
+    nombre: 'Dual Arch',
+    val: claveObj.onda_refuerzo_ideal,
+    factor: esDoble ? factorOnda2 : factorOnda1
+  });
+}
     capas.push({ nombre: 'Liner Int', val: claveObj.liner_int_ideal, factor: 1 });
 
     let total = 0;
@@ -1714,35 +1718,37 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                     const estacionesManual = [
                       { key: 'liner_ext', label: 'Liner Ext' },
                       { key: 'onda_1', label: 'Onda 1' },
+                      ...(!mostrarDoble && usarDualArch ? [{ key: 'onda_refuerzo', label: '⚡ Refuerzo Onda 1 (Dual Arch)' }] : []),
                       ...(mostrarDoble ? [
                         { key: 'entretapa', label: 'Entretapa' },
-                        { key: 'onda_2', label: 'Onda 2' }
+                        { key: 'onda_2', label: 'Onda 2' },
+                        ...(usarDualArch ? [{ key: 'onda_refuerzo', label: '⚡ Refuerzo Onda 2 (Dual Arch)' }] : [])
                       ] : []),
-                      ...(usarDualArch ? [{ key: 'onda_refuerzo', label: '⚡ Refuerzo Onda 2 (Dual Arch)' }] : []),
                       { key: 'liner_int', label: 'Liner Int' }
                     ];
 
                     return (
                       <>
                         <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginBottom: '10px', fontSize: '0.8rem', fontWeight: 'bold', color: '#92400e' }}>
-                          <label style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                          <label
+                            title={esDobleOndaActual ? 'Esta clave ya es Doble Onda por definición' : 'Activar Doble Onda manualmente'}
+                            style={{ cursor: esDobleOndaActual ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: '5px', opacity: esDobleOndaActual ? 0.8 : 1 }}
+                          >
                             <input
                               type="checkbox"
                               checked={mostrarDoble}
+                              disabled={esDobleOndaActual}
                               onChange={(e) => setForzarDobleOndaManual(e.target.checked)}
                             />
-                            🧱 Doble Onda (5 papeles)
+                            🧱 Doble Onda ({usarDualArch ? '6' : '5'} papeles)
                           </label>
                           <label style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', color: '#7c3aed' }}>
                             <input
                               type="checkbox"
                               checked={usarDualArch}
-                              onChange={(e) => {
-                                setUsarDualArch(e.target.checked);
-                                if (e.target.checked) setForzarDobleOndaManual(true);
-                              }}
+                              onChange={(e) => setUsarDualArch(e.target.checked)}
                             />
-                            ⚡ Dual Arch (Refuerzo Onda 2 → 6 papeles)
+                            ⚡ Dual Arch ({mostrarDoble ? 'Refuerzo Onda 2 → 6 papeles' : 'Refuerzo Onda 1 → 4 papeles'})
                           </label>
                         </div>
 
