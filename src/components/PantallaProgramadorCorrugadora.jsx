@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { apiFetch } from '../services/api';
 import { imprimirOrdenesCorrugado } from '../utils/imprimirOrdenCorrugado';
+import ModalSincronizadorLote from './ModalSincronizadorLote';
 
 export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [anchos, setAnchos] = useState([]);
@@ -60,7 +61,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       cargarContexto();
     } else {
       alert(`❌ ${data.error}`);
-    }
+    }     
   };
 
   // Selector de Papel Ideal vs Papel Alternativo Manual (Reserva de Stock)
@@ -79,6 +80,8 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   // Edición de Matriz de Equivalencias por Clave (TMC1, TMC5...)
   const [claveEditando, setClaveEditando] = useState(null);
   const [nuevaAlternativaTexto, setNuevaAlternativaTexto] = useState('');
+
+  const [modalSyncAbierto, setModalSyncAbierto] = useState(false);
 
   // Solo claves de Corrugadora de Conversión (todas empiezan con "T")
   const esClaveCorrugadoraConversion = (claveStr) =>
@@ -1166,7 +1169,6 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           >
             📜 Matriz Claves
           </button>
-
           <label style={{
             padding: '9px 14px', borderRadius: '8px', backgroundColor: '#0f766e', color: '#fff',
             fontWeight: 'bold', cursor: 'pointer', fontSize: '0.86rem', display: 'flex', alignItems: 'center'
@@ -1174,6 +1176,14 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
             {importandoCSV ? '⏳ Importando...' : '📥 Importar CSV'}
             <input type="file" accept=".csv" disabled={importandoCSV} onChange={handleImportarCSVCorrugadora} style={{ display: 'none' }} />
           </label>
+
+          <button
+            type="button"
+            onClick={() => setModalSyncAbierto(true)}
+            style={{ padding: '9px 14px', borderRadius: '8px', backgroundColor: '#0f766e', color: '#fff', border: 'none', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.86rem' }}
+          >
+            📦 Sincronizar Lote
+          </button>
 
           {onIrAStock && (
             <button
@@ -2269,6 +2279,12 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           </div>
         </div>
       )}
+
+      <ModalSincronizadorLote
+        abierto={modalSyncAbierto}
+        onCerrar={() => setModalSyncAbierto(false)}
+        onSincronizacionCompleta={cargarContexto}
+      />
 
     </div>
   );
