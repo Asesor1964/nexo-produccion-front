@@ -11,6 +11,19 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
     minute: '2-digit'
   });
 
+  const deducirOndaPorClave = (claveStr, recObj = {}) => {
+    if (recObj?.onda) return String(recObj.onda).trim().toUpperCase();
+    const baseClave = String(claveStr || '').trim().toUpperCase().split(/\s+/)[0];
+    if (baseClave === 'TSFAZ' || baseClave.startsWith('TSF')) return 'SF';
+    const letra3 = baseClave.length >= 3 ? baseClave[2] : '';
+    if (letra3 === 'Z') return 'CB';
+    if (letra3 === 'Y') return 'CE';
+    if (letra3 === 'B') return 'B';
+    if (letra3 === 'E') return 'E';
+    if (letra3 === 'C') return 'C';
+    return recObj?.es_doble_onda ? 'CB' : 'C';
+  };
+
   const obtenerFactorOnda = (ondaStr, puesto) => {
     const o = String(ondaStr || 'C').trim().toUpperCase();
     if (o === 'E') return 1.27;
@@ -21,7 +34,7 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
     if (o === 'CB' || o === 'BC') {
       return (puesto === 'onda_2' || puesto === 'onda_refuerzo') ? 1.36 : 1.42;
     }
-    return 1.42; // Onda C por defecto
+    return 1.42; // Onda C y Simple Faz (SF)
   };
 
   // Busca datos reales en stockPapeles a partir de un código oficial guardado en Matriz Claves
@@ -91,25 +104,31 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
     const asig = prog.portabobinas_asignados || {};
     const rec = prog.receta || {};
     const anchoBobina = Number(prog.ancho_bobina_mm) || 0;
-    const claveNorm = String(prog.clave_material || '').trim().toUpperCase();
-    const ondaClave = String(rec.onda || '').trim().toUpperCase();
+    const ondaEfectiva = deducirOndaPorClave(prog.clave_material, rec);
 
+    const esSF = ondaEfectiva === 'SF';
     const esDoble = Boolean(
-      rec.es_doble_onda ||
-      ondaClave === 'CB' ||
-      ondaClave === 'CE' ||
-      asig.entretapa?.codigo ||
-      asig.onda_2?.codigo ||
-      (!rec.onda && claveNorm.includes('Z'))
+      !esSF && (
+        rec.es_doble_onda ||
+        ondaEfectiva === 'CB' ||
+        ondaEfectiva === 'CE' ||
+        asig.entretapa?.codigo ||
+        asig.onda_2?.codigo
+      )
     );
     const esDualArch = Boolean(rec.es_dual_arch || asig.onda_refuerzo?.codigo);
 
-    const ondaEfectiva =
-      ondaClave ||
-      (esDoble ? 'CB' : claveNorm.includes('E') ? 'E' : claveNorm.includes('B') ? 'B' : 'C');
+    const ectObjetivo =
+      (Number(rec.liner_ext_rct) || 0) +
+      (Number(rec.onda1_cct) || 0) +
+      (Number(rec.liner_int_rct) || 0) +
+      (Number(rec.onda2_cct) || 0) +
+      (Number(rec.entretapa_rct) || 0);
 
     const puestosBase = [
-      { key: 'liner_ext', rol: 'Liner Ext', esOnda: false, esDual: false, fallbackNom: rec.liner_ext_ideal, fallbackGr: rec.liner_ext_gramaje },
+      ...(!esSF
+        ? [{ key: 'liner_ext', rol: 'Liner Ext', esOnda: false, esDual: false, fallbackNom: rec.liner_ext_ideal, fallbackGr: rec.liner_ext_gramaje }]
+        : []),
       { key: 'onda_1', rol: 'Onda 1', esOnda: true, esDual: false, fallbackNom: rec.medium_ideal, fallbackGr: rec.onda1_gramaje },
       ...(!esDoble && esDualArch
         ? [{ key: 'onda_refuerzo', rol: '⚡ Ref. Onda 1 (Dual Arch)', esOnda: true, esDual: true, fallbackNom: rec.onda_refuerzo_ideal, fallbackGr: 0 }]
@@ -131,9 +150,11 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
     const metros = Number(prog.metros_lineales) || 0;
 
     return {
+      esSF,
       esDoble,
       esDualArch,
       ondaEfectiva,
+      ectObjetivo,
       caras: puestos.map((p) => {
         const info = asig[p.key] || {};
         const matchRecetaEnStock = !info.codigo ? buscarPapelOficialEnStock(p.fallbackNom, anchoBobina) : null;
@@ -145,9 +166,10 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
 
         const nombreBase = info.nombre || matchRecetaEnStock?.nombre || p.fallbackNom || 'Según receta estándar';
         const fabricante = info.fabricante || matchRecetaEnStock?.fabricante || matchRecetaEnStock?.proveedor || '';
-        const descripcion = fabricante && !nombreBase.toUpperCase().includes(fabricante.toUpperCase())
-          ? `${nombreBase} (${fabricante})`
-          : nombreBase;
+        const descripcion =
+          fabricante && !nombreBase.toUpperCase().includes(fabricante.toUpperCase())
+            ? `${nombreBase} (${fabricante})`
+            : nombreBase;
 
         return {
           cara: p.cara,
@@ -167,7 +189,7 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
 
   const paginasHTML = tiradas
     .map((prog, idx) => {
-      const { caras, esDoble, esDualArch, ondaEfectiva } = construirCaras(prog);
+      const { caras, esSF, esDoble, esDualArch, ondaEfectiva, ectObjetivo } = construirCaras(prog);
       const resumenPapeles = caras.map((c) => c.codigo).join(' - ');
       const pistas = Array.isArray(prog.pistas_detalle) ? prog.pistas_detalle : [];
       const metros = Math.round(Number(prog.metros_lineales) || 0);
@@ -178,7 +200,12 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
 
       const claveUpper = String(prog.clave_material || '').toUpperCase();
       const esRH = /\bRH\b/.test(claveUpper);
-      const etiquetaConfig = `${esDoble ? `DOBLE ONDA ${ondaEfectiva}` : `ONDA ${ondaEfectiva}`} · ${caras.length} PAPELES${esDualArch ? ' (DUAL ARCH)' : ''}`;
+      const prefijoOnda = esSF
+        ? 'SIMPLE FAZ (SF)'
+        : esDoble
+          ? `DOBLE ONDA ${ondaEfectiva}`
+          : `ONDA ${ondaEfectiva}`;
+      const etiquetaConfig = `${prefijoOnda} · ${caras.length} PAPELES${esDualArch ? ' (DUAL ARCH)' : ''}`;
 
       const filasPistas = pistas
         .map((p, pIdx) => {
@@ -262,7 +289,8 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
               <td>Bobina Madre: <strong>${anchoMm} mm</strong></td>
               <td colspan="2">
                 <span class="badge-config">${etiquetaConfig}</span>
-                ${esRH ? '<span class="badge-rh">💧 RESISTENCIA HÚMEDA (RH)</span>' : ''}
+                ${ectObjetivo > 0 ? `<span class="badge-ect">🛡️ ECT Obj: ${ectObjetivo}</span>` : ''}
+                ${esRH ? '<span class="badge-rh">💧 RH</span>' : ''}
               </td>
             </tr>
             <tr>
@@ -375,7 +403,8 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
         .cabecera-grid { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
         .cabecera-grid td { padding: 3px 4px; font-size: 11px; }
         .badge-config { display: inline-block; border: 1.5px solid #000; padding: 1px 7px; font-weight: bold; font-size: 10px; border-radius: 3px; }
-        .badge-rh { display: inline-block; border: 1.5px solid #000; background: #e2e8f0; padding: 1px 7px; font-weight: bold; font-size: 10px; border-radius: 3px; margin-left: 6px; }
+        .badge-ect { display: inline-block; border: 1.5px solid #92400e; background: #fef3c7; padding: 1px 7px; font-weight: bold; font-size: 10px; border-radius: 3px; margin-left: 5px; }
+        .badge-rh { display: inline-block; border: 1.5px solid #000; background: #e2e8f0; padding: 1px 7px; font-weight: bold; font-size: 10px; border-radius: 3px; margin-left: 5px; }
         .nota-override { border: 1px solid #000; background: #f8fafc; padding: 4px 8px; font-size: 10px; margin: 4px 0; }
         .linea-gruesa { border: none; border-top: 2px solid #000; margin: 6px 0; }
         .tabla-datos { width: 100%; border-collapse: collapse; margin-bottom: 6px; }

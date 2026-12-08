@@ -14,7 +14,6 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [busquedaCatalogo, setBusquedaCatalogo] = useState('');
   const [recetasFormulas, setRecetasFormulas] = useState([]);
   const [origenPedidos, setOrigenPedidos] = useState('');
-  const [importandoCSV, setImportandoCSV] = useState(false);
   const [cargando, setCargando] = useState(true);
 
   // Filtros y Parámetros del Cerebro IA
@@ -79,7 +78,6 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
   // Edición de Matriz de Equivalencias por Clave (TMC1, TMC5...)
   const [claveEditando, setClaveEditando] = useState(null);
-  const [nuevaAlternativaTexto, setNuevaAlternativaTexto] = useState('');
   const [altDraft, setAltDraft] = useState({
     liner_ext: '', onda_1: '', entretapa: '', onda_2: '', onda_refuerzo: '', liner_int: ''
   });
@@ -89,6 +87,20 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   // Solo claves de Corrugadora de Conversión (todas empiezan con "T")
   const esClaveCorrugadoraConversion = (claveStr) =>
     String(claveStr || '').trim().toUpperCase().startsWith('T');
+
+  // Deduce la onda real según la 3ra letra de la clave (C, B, E, Z=CB, Y=CE, TSFAZ=SF)
+  const deducirOndaPorClave = (claveStr, claveObj = null) => {
+    if (claveObj?.onda) return String(claveObj.onda).trim().toUpperCase();
+    const base = String(claveStr || '').trim().toUpperCase().split(/\s+/)[0];
+    if (base === 'TSFAZ' || base.startsWith('TSF')) return 'SF';
+    const letra3 = base.length >= 3 ? base[2] : '';
+    if (letra3 === 'Z') return 'CB';
+    if (letra3 === 'Y') return 'CE';
+    if (letra3 === 'B') return 'B';
+    if (letra3 === 'E') return 'E';
+    if (letra3 === 'C') return 'C';
+    return claveObj?.es_doble_onda ? 'CB' : 'C';
+  };
 
   const cargarContexto = async () => {
     setCargando(true);
@@ -129,26 +141,8 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
   const anchosActivos = anchos.filter(a => a.activo).map(a => a.ancho_mm);
   const infoClaveActual = claves.find(c => c.clave === claveSeleccionada) || null;
-  const esDobleOndaActual = Boolean(
-    infoClaveActual?.es_doble_onda ||
-    String(claveSeleccionada || '').toUpperCase().includes('Z')
-  );
-
-  const esBlancoActual = String(claveSeleccionada || '').toUpperCase().includes('BLANCO');
-
-  const obtenerPapelesOrdenados = (puesto) => {
-    const esOnda = puesto === 'onda_1' || puesto === 'onda_2' || puesto === 'onda_refuerzo';
-    return [...papelesStock].sort((a, b) => {
-      const tipoA = String(a.tipo_papel || '').toUpperCase();
-      const tipoB = String(b.tipo_papel || '').toUpperCase();
-      const score = (tipo) => {
-        if (esOnda) return tipo.includes('ONDA') ? 0 : 1;
-        if (puesto === 'liner_ext' && esBlancoActual) return tipo.includes('BLANCO') ? 0 : 1;
-        return (tipo.includes('KRAFT') || tipo.includes('LINER')) ? 0 : 1;
-      };
-      return score(tipoA) - score(tipoB) || (Number(a.gramaje) - Number(b.gramaje));
-    });
-  };
+  const ondaClaveActual = deducirOndaPorClave(claveSeleccionada, infoClaveActual);
+  const esDobleOndaActual = ondaClaveActual === 'CB' || ondaClaveActual === 'CE';
 
   // Fórmulas Originales y Alternativas para la clave actual (exacta o base, ej: "TMZ390 RH" -> "TMZ390")
   const formulasClaveActual = recetasFormulas.filter(f => {
@@ -157,42 +151,94 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     return f.clave === sel || f.clave === base;
   });
 
-  // Busca la mejor bobina en stock que coincida con un código de RECETAS.csv (ej: "B 150", "OE 180", "TL 140")
-  const buscarBobinaEnStockPorToken = (token) => {
+  // Busca la mejor bobina en stock que coincida con un código de RECETAS.csv (priorizando el ancho activo)
+  const buscarBobinaEnStockPorToken = (token, anchoPreferidoMm = 0) => {
     if (!token) return '';
     const t = String(token).trim().toUpperCase();
     const matchGr = t.match(/(\d{2,3})/);
     const gr = matchGr ? Number(matchGr[1]) : 0;
+    const anchoObj = Number(anchoPreferidoMm) || 0;
 
     let palabraTipo = '';
+    let excluirEncolado = false;
     if (t.startsWith('B')) palabraTipo = 'BLANCO';
     else if (t.startsWith('K')) palabraTipo = 'KRAFT';
     else if (t.startsWith('TL')) palabraTipo = 'TEST';
     else if (t.startsWith('OE')) palabraTipo = 'ENCOLAD';
     else if (t.startsWith('SQ')) palabraTipo = 'SEMI';
-    else if (t.startsWith('O')) palabraTipo = 'ONDA';
+    else if (t.startsWith('O')) {
+      palabraTipo = 'ONDA';
+      excluirEncolado = true;
+    }
 
-    // 1. Coincidencia exacta de tipo + gramaje (mayor stock primero)
-    const exactos = papelesStock
-      .filter(p =>
-        String(p.tipo_papel || '').toUpperCase().includes(palabraTipo) &&
-        (gr === 0 || Number(p.gramaje) === gr)
-      )
-      .sort((a, b) => Number(b.stock_kg || 0) - Number(a.stock_kg || 0));
+    const coincideTipo = (p) => {
+      const tp = String(p.tipo_papel || '').toUpperCase();
+      if (!palabraTipo || !tp.includes(palabraTipo)) return false;
+      if (excluirEncolado && tp.includes('ENCOLAD')) return false;
+      return true;
+    };
+
+    const ordenarCandidatos = (lista, conCercaniaGr = false) =>
+      [...lista].sort((a, b) => {
+        const aAnchoOk = anchoObj > 0 && Number(a.ancho_mm) === anchoObj && Number(a.stock_kg) > 0 ? 0 : 1;
+        const bAnchoOk = anchoObj > 0 && Number(b.ancho_mm) === anchoObj && Number(b.stock_kg) > 0 ? 0 : 1;
+        if (aAnchoOk !== bAnchoOk) return aAnchoOk - bAnchoOk;
+        if (conCercaniaGr) {
+          const difGr = Math.abs(Number(a.gramaje) - gr) - Math.abs(Number(b.gramaje) - gr);
+          if (difGr !== 0) return difGr;
+        }
+        return Number(b.stock_kg || 0) - Number(a.stock_kg || 0);
+      });
+
+    // 1. Coincidencia exacta de tipo + gramaje
+    const exactos = ordenarCandidatos(
+      papelesStock.filter(p => coincideTipo(p) && (gr === 0 || Number(p.gramaje) === gr))
+    );
     if (exactos.length > 0) return exactos[0].codigo;
 
-    // 2. Solo por tipo con gramaje más cercano
-    const mismoTipo = papelesStock
-      .filter(p => palabraTipo && String(p.tipo_papel || '').toUpperCase().includes(palabraTipo))
-      .sort((a, b) => Math.abs(Number(a.gramaje) - gr) - Math.abs(Number(b.gramaje) - gr) || (Number(b.stock_kg || 0) - Number(a.stock_kg || 0)));
-    return mismoTipo[0]?.codigo || '';
+    // 2. Mismo tipo con gramaje más cercano
+    const mismoTipo = ordenarCandidatos(papelesStock.filter(coincideTipo), true);
+    if (mismoTipo.length > 0) return mismoTipo[0].codigo;
+
+    // 3. Respaldo en Catálogo Oficial
+    const enCat = catalogoPapeles.find(p => coincideTipo(p) && (gr === 0 || Number(p.gramaje) === gr));
+    return enCat?.codigo || '';
   };
 
-  // Busca una bobina real del stock a partir del texto de CLAVES.csv (ej: "T.LINER PESADO", "ONDA ENC")
-  const buscarPapelStockPorIdeal = (textoIdeal, gramajeIdeal, esBlanco = false) => {
-    if (!papelesStock.length) return null;
-    const txt = String(textoIdeal || '').toUpperCase();
+  const evaluarDisponibilidadFormulaReceta = (f, anchoMm) => {
+    const tokens = [f.liner_ext, f.onda_1, f.entretapa, f.onda_2, f.onda_refuerzo, f.liner_int].filter(Boolean);
+    if (tokens.length === 0) return { completa: false, faltan: 0 };
+    let faltan = 0;
+    for (const tok of tokens) {
+      const cod = buscarBobinaEnStockPorToken(tok, anchoMm);
+      const tieneStock = cod && papelesStock.some(
+        p => p.codigo === cod && (!anchoMm || Number(p.ancho_mm) === Number(anchoMm)) && Number(p.stock_kg) > 0
+      );
+      if (!tieneStock) faltan++;
+    }
+    return { completa: faltan === 0, faltan };
+  };
+
+  // Busca una bobina real del stock a partir de código oficial o texto de CLAVES.csv
+  const buscarPapelStockPorIdeal = (textoIdeal, gramajeIdeal, esBlanco = false, anchoPreferidoMm = 0) => {
+    if (!papelesStock.length && !catalogoPapeles.length) return null;
+    const txt = String(textoIdeal || '').trim().toUpperCase();
     const gr = Number(gramajeIdeal) || 0;
+    const anchoObj = Number(anchoPreferidoMm) || 0;
+
+    // 0. Coincidencia directa por código oficial guardado en Matriz Claves (ej: "T08 RAI", "OE11 RAI")
+    if (txt) {
+      const porCodAncho = papelesStock.find(
+        p => String(p.codigo || '').trim().toUpperCase() === txt && anchoObj > 0 && Number(p.ancho_mm) === anchoObj
+      );
+      if (porCodAncho) return porCodAncho;
+
+      const porCod = papelesStock.find(p => String(p.codigo || '').trim().toUpperCase() === txt);
+      if (porCod) return porCod;
+
+      const enCat = catalogoPapeles.find(p => String(p.codigo || '').trim().toUpperCase() === txt);
+      if (enCat) return enCat;
+    }
 
     const filtrarPorTipo = (fn) => papelesStock.filter(fn);
     let candidatos = [];
@@ -237,8 +283,8 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     };
   };
 
-  // Resuelve los 3 o 5 portabobinas reales desde Stock (priorizando RECETAS.csv ORIGINAL y luego CLAVES.csv)
-  const resolverPortabobinasDesdeStock = (claveMat, recetaObj) => {
+  // Resuelve los portabobinas reales desde Stock (soporta SF 2/3, Simple 3/4 y Doble 5/6)
+  const resolverPortabobinasDesdeStock = (claveMat, recetaObj, anchoPreferidoMm = 0) => {
     const claveNorm = String(claveMat || '').trim().toUpperCase();
     const base = claveNorm.split(/\s+/)[0];
     const esBlanco = claveNorm.includes('BLANCO');
@@ -248,22 +294,28 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       recetasFormulas.find(f => f.clave === claveNorm || f.clave === base) ||
       null;
 
-    const esDoble = Boolean(rec.es_doble_onda || formulaOrig?.es_doble_onda || claveNorm.includes('Z'));
+    const ondaRes = deducirOndaPorClave(claveNorm, rec);
+    const esSF = ondaRes === 'SF';
+    const esDoble = Boolean(!esSF && (rec.es_doble_onda || formulaOrig?.es_doble_onda || ondaRes === 'CB' || ondaRes === 'CE'));
+    const esDual = Boolean(rec.es_dual_arch || formulaOrig?.es_dual_arch);
 
     const resolverPuesto = (tokenFormula, idealTxt, idealGr, blancoFlag = false) => {
       if (tokenFormula) {
-        const cod = buscarBobinaEnStockPorToken(tokenFormula);
-        const pap = papelesStock.find(p => p.codigo === cod);
+        const cod = buscarBobinaEnStockPorToken(tokenFormula, anchoPreferidoMm);
+        const pap = papelesStock.find(p => p.codigo === cod) || catalogoPapeles.find(p => p.codigo === cod);
         if (pap) return formatearPapelAsignado(pap);
       }
-      const papIdeal = buscarPapelStockPorIdeal(idealTxt, idealGr, blancoFlag);
+      const papIdeal = buscarPapelStockPorIdeal(idealTxt, idealGr, blancoFlag, anchoPreferidoMm);
       return formatearPapelAsignado(papIdeal);
     };
 
     const resultado = {};
-    const p1 = resolverPuesto(formulaOrig?.liner_ext, rec.liner_ext_ideal, rec.liner_ext_gramaje, esBlanco);
+    if (!esSF) {
+      const p1 = resolverPuesto(formulaOrig?.liner_ext, rec.liner_ext_ideal, rec.liner_ext_gramaje, esBlanco);
+      if (p1) resultado.liner_ext = p1;
+    }
+
     const p2 = resolverPuesto(formulaOrig?.onda_1, rec.medium_ideal, rec.onda1_gramaje, false);
-    if (p1) resultado.liner_ext = p1;
     if (p2) resultado.onda_1 = p2;
 
     if (esDoble) {
@@ -271,6 +323,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       const p4 = resolverPuesto(formulaOrig?.onda_2, rec.onda2_ideal, rec.onda2_gramaje, false);
       if (p3) resultado.entretapa = p3;
       if (p4) resultado.onda_2 = p4;
+    }
+
+    if (esDual) {
+      const pRef = resolverPuesto(formulaOrig?.onda_refuerzo, rec.onda_refuerzo_ideal, 0, false);
+      if (pRef) resultado.onda_refuerzo = pRef;
     }
 
     const p5 = resolverPuesto(formulaOrig?.liner_int, rec.liner_int_ideal, rec.liner_int_gramaje, false);
@@ -284,20 +341,27 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     if (!f) return;
 
     const nuevaSeleccion = {
-      liner_ext: buscarBobinaEnStockPorToken(f.liner_ext),
-      onda_1: buscarBobinaEnStockPorToken(f.onda_1),
-      entretapa: f.es_doble_onda ? buscarBobinaEnStockPorToken(f.entretapa) : '',
-      onda_2: f.es_doble_onda ? buscarBobinaEnStockPorToken(f.onda_2) : '',
-      onda_refuerzo: '',
-      liner_int: buscarBobinaEnStockPorToken(f.liner_int)
+      liner_ext: buscarBobinaEnStockPorToken(f.liner_ext, bobinaManual),
+      onda_1: buscarBobinaEnStockPorToken(f.onda_1, bobinaManual),
+      entretapa: f.es_doble_onda ? buscarBobinaEnStockPorToken(f.entretapa, bobinaManual) : '',
+      onda_2: f.es_doble_onda ? buscarBobinaEnStockPorToken(f.onda_2, bobinaManual) : '',
+      onda_refuerzo: f.es_dual_arch ? buscarBobinaEnStockPorToken(f.onda_refuerzo, bobinaManual) : '',
+      liner_int: buscarBobinaEnStockPorToken(f.liner_int, bobinaManual)
     };
 
-    const resumen = f.es_doble_onda
-      ? `${f.liner_ext} / ${f.onda_1} / ${f.entretapa} / ${f.onda_2} / ${f.liner_int}`
-      : `${f.liner_ext} / ${f.onda_1} / ${f.liner_int}`;
+    const partes = [
+      f.liner_ext,
+      f.onda_1,
+      f.entretapa,
+      f.onda_2,
+      f.onda_refuerzo ? `⚡${f.onda_refuerzo}` : '',
+      f.liner_int
+    ].filter(Boolean);
 
+    setForzarDobleOndaManual(Boolean(f.es_doble_onda));
+    setUsarDualArch(Boolean(f.es_dual_arch));
     setPortabobinasManual(nuevaSeleccion);
-    setMotivoAlternativa(`Fórmula ${f.formula_tipo} (${f.clave}): ${resumen}`);
+    setMotivoAlternativa(`Fórmula ${f.formula_tipo} (${f.clave}): ${partes.join(' / ')}`);
   };
 
   const clavesVisibles = claves.filter(c => {
@@ -411,11 +475,15 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     const enriquecidas = lista.map((prog) => {
       const claveNorm = String(prog.clave_material || '').trim().toUpperCase();
       const base = claveNorm.split(/\s+/)[0];
-      const receta = claves.find((c) => c.clave === claveNorm) || claves.find((c) => c.clave === base) || null;
+      const recetaEncontrada = claves.find((c) => c.clave === claveNorm) || claves.find((c) => c.clave === base) || null;
+      const ondaDedu = deducirOndaPorClave(claveNorm, recetaEncontrada);
+      const receta = recetaEncontrada
+        ? { ...recetaEncontrada, onda: recetaEncontrada.onda || ondaDedu }
+        : { clave: claveNorm, onda: ondaDedu, es_doble_onda: ondaDedu === 'CB' || ondaDedu === 'CE' };
 
       let portabobinas = prog.portabobinas_asignados;
       if (!portabobinas || Object.keys(portabobinas).length === 0) {
-        portabobinas = resolverPortabobinasDesdeStock(prog.clave_material, receta);
+        portabobinas = resolverPortabobinasDesdeStock(prog.clave_material, receta, prog.ancho_bobina_mm);
       } else {
         // Si ya tenía bobinas guardadas sin fabricante, completarlo desde stock
         const copia = {};
@@ -457,175 +525,6 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       await apiFetch(`/api/corrugadora/anchos/${id}/toggle`, { method: 'PUT' });
       cargarContexto();
     } catch (e) {}
-  };
-
-  // 📥 IMPORTADOR INTELIGENTE DE CSV (CLAVES, PAPELES/BOBINAS, PENDIENTES, RECETAS)
-  const handleImportarCSVCorrugadora = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setImportandoCSV(true);
-
-    const parseNumAR = (v) => {
-      if (!v) return 0;
-      const n = parseFloat(String(v).replace(/"/g, '').replace(/\./g, '').replace(',', '.').trim());
-      return isNaN(n) ? 0 : n;
-    };
-
-    const procesarTexto = async (textoRaw) => {
-      try {
-        const texto = String(textoRaw || '').replace(/^\uFEFF/, '');
-        const todasLineas = texto.split(/\r\n|\n/).filter(l => l.trim());
-        let idxHeader = todasLineas.findIndex(l => {
-          const low = l.toLowerCase();
-          return low.includes('disponible') && low.includes('ancho') && low.includes('gramaje');
-        });
-        if (idxHeader < 0) {
-          idxHeader = todasLineas.findIndex(l => {
-            const low = l.toLowerCase();
-            if (low.includes('procusto')) return false;
-            return (
-              (low.includes('liner.ext') && low.includes('clave')) ||
-              (low.includes('tipo de papel') && low.includes('stock')) ||
-              low.includes('planchas necesarias') ||
-              low.includes('corrugado')
-            );
-          });
-        }
-        const lineas = idxHeader >= 0 ? todasLineas.slice(idxHeader) : todasLineas;
-        if (lineas.length < 2) throw new Error('Archivo vacío');
-
-        const header = lineas[0].toLowerCase();
-
-        if (header.includes('liner.ext') && header.includes('clave')) {
-          const clavesPayload = lineas.slice(1).map(l => {
-            const c = l.split(';');
-            return {
-              clave: c[0]?.trim(),
-              liner_ext_ideal: c[1]?.trim(), liner_ext_gramaje: parseNumAR(c[2]), liner_ext_rct: parseNumAR(c[3]),
-              medium_ideal: c[4]?.trim(), onda1_gramaje: parseNumAR(c[5]), onda1_cct: parseNumAR(c[6]),
-              liner_int_ideal: c[7]?.trim(), liner_int_gramaje: parseNumAR(c[8]), liner_int_rct: parseNumAR(c[9]),
-              onda2_ideal: c[10]?.trim(), onda2_gramaje: parseNumAR(c[11]), onda2_cct: parseNumAR(c[12]),
-              entretapa_ideal: c[13]?.trim(), entretapa_gramaje: parseNumAR(c[14]), entretapa_rct: parseNumAR(c[15])
-            };
-          }).filter(x => x.clave);
-
-          const res = await apiFetch('/api/corrugadora/importar-claves', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ claves: clavesPayload })
-          });
-          const data = await res.json();
-          alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
-        } else if (header.includes('tipo de papel') && header.includes('stock')) {
-          const papelesPayload = lineas.slice(1).map(l => {
-            const c = l.split(';');
-            return {
-              codigo: c[0]?.trim(), nombre: c[1]?.trim(), precio_kg: parseNumAR(c[2]),
-              fabricante: c[3]?.trim(), proveedor: c[4]?.trim(), color: c[5]?.trim(),
-              gramaje: parseNumAR(c[6]), tipo_papel: c[7]?.trim(), punto_pedido_kg: parseNumAR(c[8]),
-              stock_kg: parseNumAR(c[9]), valor_stock: parseNumAR(c[10]), fsc: c[11]?.trim()
-            };
-          }).filter(x => x.codigo);
-
-          const res = await apiFetch('/api/corrugadora/importar-papeles', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ papeles: papelesPayload })
-          });
-          const data = await res.json();
-          alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
-        } else if ((header.includes('planchas necesarias') || header.includes('corrugado')) && !header.includes('trazados')) {
-          const esMaestroPedidos = header.includes('bocas') && header.includes('cumpl.');
-
-          const pendientesPayload = lineas.slice(1).map(l => {
-            const c = l.split(';');
-            if (esMaestroPedidos) {
-              const cumpl = String(c[31] || '').toUpperCase().includes('VERDAD');
-              const anulado = String(c[32] || '').toUpperCase().includes('VERDAD');
-              if (cumpl || anulado) return null;
-
-              const cant = parseNumAR(c[20]);
-              const bocas = Math.max(1, parseNumAR(c[27]) || 1);
-              const planchas = Math.ceil(cant / bocas);
-
-              return {
-                numero_orden: parseInt(String(c[0] || '').replace(/\./g, ''), 10),
-                fecha_pedido: c[1]?.trim(),
-                fecha_entrega: c[2]?.trim(),
-                clave_material: String(c[9] || '').replace(/\s+/g, ' ').trim(),
-                ancho_pref_mm: parseNumAR(c[11]) || null,
-                codigo_producto: c[10]?.trim(),
-                cliente: c[5]?.trim(),
-                descripcion: c[13]?.trim(),
-                largo_mm: parseNumAR(c[17]),
-                ancho_mm: parseNumAR(c[18]),
-                cant_pedido: cant,
-                cajas: cant,
-                planchas_necesarias: planchas,
-                pendiente: planchas,
-                m2_pendientes: parseNumAR(c[22]),
-                primer_pedido: String(c[16] || '').toUpperCase().includes('VERDAD'),
-                progr_siguiente: 0
-              };
-            }
-
-            return {
-              numero_orden: parseInt(String(c[0] || '').replace(/\./g, ''), 10),
-              fecha_pedido: c[1]?.trim(), fecha_entrega: c[2]?.trim(), clave_material: c[3]?.trim(),
-              ancho_pref_mm: parseNumAR(c[4]) || null, codigo_producto: c[5]?.trim(),
-              cliente: c[6]?.trim(), descripcion: c[7]?.trim(),
-              largo_mm: parseNumAR(c[8]), ancho_mm: parseNumAR(c[9]),
-              cant_pedido: parseNumAR(c[10]), cajas: parseNumAR(c[11]),
-              planchas_necesarias: parseNumAR(c[12]), pendiente: parseNumAR(c[13]),
-              m2_pendientes: parseNumAR(c[14]),
-              primer_pedido: String(c[15] || '').toUpperCase().includes('VERDAD'),
-              progr_siguiente: parseNumAR(c[16])
-            };
-          }).filter(x => x && x.numero_orden && x.pendiente > 0);
-
-          const res = await apiFetch('/api/corrugadora/importar-pendientes', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pendientes: pendientesPayload, reemplazar_cola: true })
-          });
-          const data = await res.json();
-          alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
-        } else if (header.includes('disponible') && header.includes('ancho') && header.includes('gramaje')) {
-          const filasProcusto = lineas.slice(1).map(l => {
-            const c = l.split(';');
-            const cod = (c[0] || '').trim();
-            const desc = (c[3] || '').trim();
-            if (!cod || cod.toLowerCase().includes('código') || cod.toLowerCase().includes('codigo') || l.includes('Procusto')) {
-              return null;
-            }
-            return {
-              codigo: cod,
-              descripcion: desc,
-              ancho_mm: parseNumAR(c[4]),
-              gramaje: parseNumAR(c[5]),
-              disponible_kg: parseNumAR(c[11])
-            };
-          }).filter(x => x && x.codigo && x.ancho_mm > 0);
-
-          const res = await apiFetch('/api/corrugadora/importar-stock-procusto', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ filas: filasProcusto })
-          });
-          const data = await res.json();
-          alert(res.ok ? `✅ ${data.mensaje}` : `❌ ${data.error}`);
-        } else {
-          alert('⚠️ No se reconoció el formato. Subí CLAVES.csv, REGISTRO DE PAPELES.csv, RECETAS.csv, MACRO_BOBINAS.csv, TRAZADORES.csv, PENDIENTES DE CORRUGADORA.csv o Reporte_Nomenclatura.csv.');
-        }
-        await cargarContexto();
-      } catch (err) {
-        alert('❌ Error procesando CSV: ' + err.message);
-      } finally {
-        setImportandoCSV(false);
-        e.target.value = '';
-      }
-    };
-
-    const reader = new FileReader();
-    reader.onload = (ev) => procesarTexto(ev.target.result);
-    reader.readAsText(file, 'UTF-8');
   };
 
   // 🧠 EJECUTAR MOTOR DE OPTIMIZACIÓN IA
@@ -736,10 +635,14 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const anchoOcupadoManual = pistasManuales.reduce((acc, p) => acc + (Number(p.orden.ancho_mm) || 0) * p.salidas, 0);
   const trimManualMm = Number(bobinaManual) - anchoOcupadoManual;
   const trimManualPct = Number(bobinaManual) > 0 ? Number(((trimManualMm / Number(bobinaManual)) * 100).toFixed(2)) : 0;
+
   const obtenerFactorOndaFront = (ondaStr, puesto) => {
     const o = String(ondaStr || 'C').trim().toUpperCase();
     if (o === 'E') return 1.27;
     if (o === 'B') return 1.36;
+    if (o === 'CE') {
+      return (puesto === 'onda_2' || puesto === 'onda_refuerzo') ? 1.27 : 1.42;
+    }
     if (o === 'CB' || o === 'BC') {
       return (puesto === 'onda_2' || puesto === 'onda_refuerzo') ? 1.36 : 1.42;
     }
@@ -751,19 +654,19 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     const claveNorm = String(claveRef).trim().toUpperCase();
     const base = claveNorm.split(/\s+/)[0];
     const rec = claves.find(c => c.clave === claveNorm) || claves.find(c => c.clave === base) || infoClaveActual;
-    const ondaTipo = rec?.onda || (base.includes('Z') ? 'CB' : base.includes('E') ? 'E' : base.includes('B') ? 'B' : 'C');
+    const ondaTipo = deducirOndaPorClave(claveNorm, rec);
 
     // 1. Portabobinas que se usarán (manuales o resueltos desde stock)
     let puestosObj = {};
     if (usarPapelAlternativo) {
       ['liner_ext', 'onda_1', 'entretapa', 'onda_2', 'onda_refuerzo', 'liner_int'].forEach((k) => {
         if (portabobinasManual[k]) {
-          const pap = papelesStock.find(p => p.codigo === portabobinasManual[k]);
+          const pap = papelesStock.find(p => p.codigo === portabobinasManual[k]) || catalogoPapeles.find(p => p.codigo === portabobinasManual[k]);
           if (pap) puestosObj[k] = formatearPapelAsignado(pap);
         }
       });
     } else if (claveRef) {
-      puestosObj = resolverPortabobinasDesdeStock(claveRef, rec) || {};
+      puestosObj = resolverPortabobinasDesdeStock(claveRef, rec, bobinaManual) || {};
     }
 
     // 2. Stock ya comprometido en otras tiradas activas de la Cola (SOLO del mismo ancho de bobina)
@@ -776,8 +679,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       if (!asign) return;
       const anchoM = (Number(prog.ancho_bobina_mm) || 0) / 1000;
       const mts = Number(prog.metros_lineales) || 0;
-      const cBase = String(prog.clave_material || '').split(/\s+/)[0].toUpperCase();
-      const oProg = cBase.includes('Z') ? 'CB' : cBase.includes('E') ? 'E' : cBase.includes('B') ? 'B' : 'C';
+      const oProg = deducirOndaPorClave(prog.clave_material);
 
       Object.entries(asign).forEach(([puesto, info]) => {
         if (!info?.codigo) return;
@@ -900,7 +802,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
             ))}
           </optgroup>
         )}
-      </>                             
+      </>
     );
   };
 
@@ -912,7 +814,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     let papelFinal = `IDEAL (${claveFinal}): ${infoClaveActual?.liner_ext_ideal || 'Estándar'}`;
 
     if (usarPapelAlternativo) {
-      const buscarPapel = (cod) => papelesStock.find(p => p.codigo === cod) || null;
+      const buscarPapel = (cod) => papelesStock.find(p => p.codigo === cod) || catalogoPapeles.find(p => p.codigo === cod) || null;
       const seleccionados = {};
       ['liner_ext', 'onda_1', 'entretapa', 'onda_2', 'onda_refuerzo', 'liner_int'].forEach((k) => {
         if (portabobinasManual[k]) {
@@ -934,7 +836,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         .join(' | ');
     } else {
       // Auto-asignar bobinas reales del stock (código + fabricante) según RECETAS.csv / CLAVES.csv
-      portabobinasPayload = resolverPortabobinasDesdeStock(claveFinal);
+      portabobinasPayload = resolverPortabobinasDesdeStock(claveFinal, null, payloadBase.ancho_bobina_mm);
       if (portabobinasPayload) {
         papelFinal = Object.values(portabobinasPayload).map(v => v.codigo).join(' - ');
       }
@@ -999,16 +901,18 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     e.preventDefault();
     if (!claveEditando) return;
 
-    const esDoble = Boolean(
-      claveEditando.es_doble_onda || claveEditando.onda === 'CB' || claveEditando.onda === 'CE'
-    );
+    const ondaActualEdit = String(
+      claveEditando.onda || deducirOndaPorClave(claveEditando.clave, claveEditando)
+    ).toUpperCase();
+    const esSF = ondaActualEdit === 'SF';
+    const esDoble = ondaActualEdit === 'CB' || ondaActualEdit === 'CE';
     const esDual = Boolean(claveEditando.es_dual_arch);
 
     const capasRequeridas = [
-      { campo: 'liner_ext_ideal', label: '1. Liner Exterior Ideal' },
-      { campo: 'medium_ideal', label: '2. Onda 1 / Medium Ideal' },
+      ...(!esSF ? [{ campo: 'liner_ext_ideal', label: '1. Liner Exterior Ideal' }] : []),
+      { campo: 'medium_ideal', label: `${esSF ? '1' : '2'}. Onda 1 / Medium Ideal` },
       ...(!esDoble && esDual
-        ? [{ campo: 'onda_refuerzo_ideal', label: '3. Refuerzo Onda 1 (Dual Arch)' }]
+        ? [{ campo: 'onda_refuerzo_ideal', label: `${esSF ? '2' : '3'}. Refuerzo Onda 1 (Dual Arch)` }]
         : []),
       ...(esDoble
         ? [
@@ -1021,7 +925,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         : []),
       {
         campo: 'liner_int_ideal',
-        label: `${esDoble ? (esDual ? '6' : '5') : (esDual ? '4' : '3')}. Liner Interior Ideal`
+        label: `${esDoble ? (esDual ? '6' : '5') : esSF ? (esDual ? '3' : '2') : (esDual ? '4' : '3')}. Liner Interior Ideal`
       }
     ];
 
@@ -1045,8 +949,10 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
     const payloadLimpio = {
       ...claveEditando,
+      onda: ondaActualEdit,
       es_doble_onda: esDoble,
       es_dual_arch: esDual,
+      liner_ext_ideal: esSF ? '' : claveEditando.liner_ext_ideal,
       entretapa_ideal: esDoble ? claveEditando.entretapa_ideal : '',
       onda2_ideal: esDoble ? claveEditando.onda2_ideal : '',
       onda_refuerzo_ideal: esDual ? claveEditando.onda_refuerzo_ideal : ''
@@ -1075,26 +981,28 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const obtenerGramajePapel = (valor) => {
     if (!valor) return 0;
     const v = String(valor).trim().toUpperCase();
-    const matchCat = (catalogoPapeles || []).find(
+    const todasFuentes = [...(catalogoPapeles || []), ...(papelesStock || [])];
+    const match = todasFuentes.find(
       (c) =>
         String(c.codigo || '').trim().toUpperCase() === v ||
         `${c.codigo} · ${c.gramaje}g`.toUpperCase() === v
     );
-    if (matchCat && Number(matchCat.gramaje) > 0) return Number(matchCat.gramaje);
+    if (match && Number(match.gramaje) > 0) return Number(match.gramaje);
     const numMatch = v.match(/(\d{2,3})\s*G/i);
     return numMatch ? Number(numMatch[1]) : 0;
   };
 
   const calcularResumenGramajeClave = (claveObj) => {
     if (!claveObj) return { total: 0, detalle: [] };
-    const onda = String(claveObj.onda || (claveObj.es_doble_onda ? 'CB' : 'C')).toUpperCase();
-    const esDoble = Boolean(claveObj.es_doble_onda || onda === 'CB' || onda === 'CE');
+    const onda = deducirOndaPorClave(claveObj.clave, claveObj);
+    const esSF = onda === 'SF';
+    const esDoble = onda === 'CB' || onda === 'CE';
 
-    const factorOnda1 = onda === 'B' ? 1.35 : onda === 'E' ? 1.25 : 1.42; // C, CB, CE arrancan con C (1.42)
-    const factorOnda2 = onda === 'CE' ? 1.25 : 1.35;                       // CE usa Micro E (1.25), CB usa B (1.35)
+    const factorOnda1 = onda === 'B' ? 1.36 : onda === 'E' ? 1.27 : 1.42;
+    const factorOnda2 = onda === 'CE' ? 1.27 : 1.36;
 
     const capas = [
-      { nombre: 'Liner Ext', val: claveObj.liner_ext_ideal, factor: 1 },
+      ...(!esSF ? [{ nombre: 'Liner Ext', val: claveObj.liner_ext_ideal, factor: 1 }] : []),
       { nombre: 'Onda 1', val: claveObj.medium_ideal, factor: factorOnda1 }
     ];
 
@@ -1245,7 +1153,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           >
             📜 Matriz Claves
           </button>
-          
+
           <button
             type="button"
             onClick={() => setModalSyncAbierto(true)}
@@ -1409,9 +1317,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           <div style={{ display: 'grid', gridTemplateColumns: '275px 1fr', gap: '1.5rem' }}>
             <div style={{ borderRight: '1px solid #e2e8f0', paddingRight: '1rem', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '540px', overflowY: 'auto' }}>
               {claves.filter(c => esClaveCorrugadoraConversion(c.clave)).map(c => {
-                const esDobleItem = Boolean(c.es_doble_onda || c.onda === 'CB' || c.onda === 'CE');
+                const ondaItem = deducirOndaPorClave(c.clave, c);
+                const esSFItem = ondaItem === 'SF';
+                const esDobleItem = ondaItem === 'CB' || ondaItem === 'CE';
                 const claveLista =
-                  esCodigoPapelOficial(c.liner_ext_ideal) &&
+                  (esSFItem || esCodigoPapelOficial(c.liner_ext_ideal)) &&
                   esCodigoPapelOficial(c.medium_ideal) &&
                   esCodigoPapelOficial(c.liner_int_ideal) &&
                   (!esDobleItem || (esCodigoPapelOficial(c.entretapa_ideal) && esCodigoPapelOficial(c.onda2_ideal))) &&
@@ -1436,7 +1346,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                     <span>
                       {c.clave}{' '}
                       <span style={{ fontSize: '0.74rem', color: '#64748b' }}>
-                        ({c.onda || 'C'}{c.es_dual_arch ? '+DA' : ''})
+                        ({ondaItem}{c.es_dual_arch ? '+DA' : ''})
                       </span>
                     </span>
                     <span title={claveLista ? '100% códigos oficiales' : 'Tiene papeles genéricos o incompletos'} style={{ fontSize: '0.78rem' }}>
@@ -1448,9 +1358,9 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
             </div>
 
             {claveEditando && (() => {
-              const esDobleEdit = Boolean(
-                claveEditando.es_doble_onda || claveEditando.onda === 'CB' || claveEditando.onda === 'CE'
-              );
+              const ondaEdit = deducirOndaPorClave(claveEditando.clave, claveEditando);
+              const esSFEdit = ondaEdit === 'SF';
+              const esDobleEdit = ondaEdit === 'CB' || ondaEdit === 'CE';
 
               const fuentePapeles =
                 catalogoPapeles.length > 0 ? catalogoPapeles : papelesStock;
@@ -1514,9 +1424,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
               };
 
               const estacionesAlt = [
-                { key: 'liner_ext', label: '1. Liner Ext' },
-                { key: 'onda_1', label: '2. Onda 1' },
-                ...(!esDobleEdit && claveEditando.es_dual_arch ? [{ key: 'onda_refuerzo', label: '3. ⚡ Dual Arch' }] : []),
+                ...(!esSFEdit ? [{ key: 'liner_ext', label: '1. Liner Ext' }] : []),
+                { key: 'onda_1', label: `${esSFEdit ? '1' : '2'}. Onda 1` },
+                ...(!esDobleEdit && claveEditando.es_dual_arch
+                  ? [{ key: 'onda_refuerzo', label: `${esSFEdit ? '2' : '3'}. ⚡ Dual Arch` }]
+                  : []),
                 ...(esDobleEdit
                   ? [
                       { key: 'entretapa', label: '3. Entretapa' },
@@ -1526,7 +1438,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   : []),
                 {
                   key: 'liner_int',
-                  label: `${esDobleEdit ? (claveEditando.es_dual_arch ? '6' : '5') : (claveEditando.es_dual_arch ? '4' : '3')}. Liner Int`
+                  label: `${esDobleEdit ? (claveEditando.es_dual_arch ? '6' : '5') : esSFEdit ? (claveEditando.es_dual_arch ? '3' : '2') : (claveEditando.es_dual_arch ? '4' : '3')}. Liner Int`
                 }
               ];
 
@@ -1552,6 +1464,12 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
               const resG = calcularResumenGramajeClave(claveEditando);
               const kgPor1000m2050 = Math.round(2.05 * 1000 * (resG.total / 1000));
+              const ectObj =
+                (Number(claveEditando.liner_ext_rct) || 0) +
+                (Number(claveEditando.onda1_cct) || 0) +
+                (Number(claveEditando.liner_int_rct) || 0) +
+                (Number(claveEditando.onda2_cct) || 0) +
+                (Number(claveEditando.entretapa_rct) || 0);
 
               return (
                 <form onSubmit={guardarMatrizClave}>
@@ -1565,7 +1483,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         checked={Boolean(claveEditando.es_dual_arch)}
                         onChange={(e) => setClaveEditando({ ...claveEditando, es_dual_arch: e.target.checked })}
                       />
-                      ⚡ Habilitar Dual Arch ({esDobleEdit ? 'Refuerzo Onda 2 → 6 papeles' : 'Refuerzo Onda 1 → 4 papeles'})
+                      ⚡ Habilitar Dual Arch ({esDobleEdit ? 'Refuerzo Onda 2 → 6 papeles' : esSFEdit ? 'Refuerzo Onda 1 → 3 papeles' : 'Refuerzo Onda 1 → 4 papeles'})
                     </label>
                   </div>
 
@@ -1573,7 +1491,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                     <div>
                       <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 'bold', marginBottom: '4px' }}>Tipo Onda:</label>
                       <select
-                        value={claveEditando.onda || (claveEditando.es_doble_onda ? 'CB' : 'C')}
+                        value={ondaEdit}
                         onChange={(e) => {
                           const nuevaOnda = e.target.value;
                           const esDoble = nuevaOnda === 'CB' || nuevaOnda === 'CE';
@@ -1585,6 +1503,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         }}
                         style={{ width: '100%', padding: '7px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 'bold', fontSize: '0.82rem' }}
                       >
+                        <option value="SF">Simple Faz SF ({claveEditando.es_dual_arch ? '3' : '2'} papeles · sin Liner Ext)</option>
                         <option value="B">Onda B ({claveEditando.es_dual_arch ? '4' : '3'} papeles)</option>
                         <option value="C">Onda C ({claveEditando.es_dual_arch ? '4' : '3'} papeles)</option>
                         <option value="E">Micro Onda E ({claveEditando.es_dual_arch ? '4' : '3'} papeles)</option>
@@ -1593,11 +1512,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                       </select>
                     </div>
 
-                    {renderSelectPapel('liner_ext_ideal', '1. Liner Exterior Ideal:')}
-                    {renderSelectPapel('medium_ideal', '2. Onda 1 / Medium Ideal:')}
+                    {!esSFEdit && renderSelectPapel('liner_ext_ideal', '1. Liner Exterior Ideal:')}
+                    {renderSelectPapel('medium_ideal', `${esSFEdit ? '1' : '2'}. Onda 1 / Medium Ideal:`)}
 
                     {!esDobleEdit && claveEditando.es_dual_arch &&
-                      renderSelectPapel('onda_refuerzo_ideal', '3. ⚡ Refuerzo Onda 1 (Dual Arch):', true)}
+                      renderSelectPapel('onda_refuerzo_ideal', `${esSFEdit ? '2' : '3'}. ⚡ Refuerzo Onda 1 (Dual Arch):`, true)}
 
                     {esDobleEdit && (
                       <>
@@ -1610,7 +1529,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
                     {renderSelectPapel(
                       'liner_int_ideal',
-                      `${esDobleEdit ? (claveEditando.es_dual_arch ? '6' : '5') : (claveEditando.es_dual_arch ? '4' : '3')}. Liner Interior Ideal:`
+                      `${esDobleEdit ? (claveEditando.es_dual_arch ? '6' : '5') : esSFEdit ? (claveEditando.es_dual_arch ? '3' : '2') : (claveEditando.es_dual_arch ? '4' : '3')}. Liner Interior Ideal:`
                     )}
                   </div>
 
@@ -1628,7 +1547,12 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         </span>
                       ) : (
                         <span style={{ color: '#b45309' }}>
-                          Elegí códigos de Procusto (ej: OE11 RAI, B01 TUC) para calcular el peso real
+                          Elegí códigos oficiales (ej: OE11 RAI, B01 TUC) para calcular el peso real
+                        </span>
+                      )}
+                      {ectObj > 0 && (
+                        <span style={{ marginLeft: '10px', backgroundColor: '#fef3c7', color: '#92400e', padding: '2px 8px', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.78rem', border: '1px solid #f59e0b' }}>
+                          🛡️ ECT Objetivo: {ectObj} (RCT/CCT)
                         </span>
                       )}
                       {resG.detalle.length > 0 && (
@@ -1752,7 +1676,15 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
             {infoClaveActual && (
               <div style={{ backgroundColor: '#f5f3ff', padding: '8px 10px', borderRadius: '6px', fontSize: '0.78rem', marginBottom: '8px', border: '1px solid #ddd6fe' }}>
-                <strong>Receta Ideal {infoClaveActual.clave}:</strong> {infoClaveActual.liner_ext_ideal} / {infoClaveActual.medium_ideal} / {infoClaveActual.liner_int_ideal}
+                <strong>Receta Ideal {infoClaveActual.clave} ({ondaClaveActual}):</strong>{' '}
+                {[
+                  ondaClaveActual !== 'SF' ? infoClaveActual.liner_ext_ideal : '',
+                  infoClaveActual.medium_ideal,
+                  esDobleOndaActual ? infoClaveActual.entretapa_ideal : '',
+                  esDobleOndaActual ? infoClaveActual.onda2_ideal : '',
+                  infoClaveActual.es_dual_arch ? `⚡${infoClaveActual.onda_refuerzo_ideal}` : '',
+                  infoClaveActual.liner_int_ideal
+                ].filter(Boolean).join(' / ') || 'Sin configurar en Matriz Claves'}
               </div>
             )}
 
@@ -1871,12 +1803,19 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                       >
                         <option value="">-- Elegir fórmula Original o Alternativa para pre-cargar bobinas --</option>
                         {formulasClaveActual.map((f, idx) => {
-                          const txt = f.es_doble_onda
-                            ? `${f.liner_ext} / ${f.onda_1} / ${f.entretapa} / ${f.onda_2} / ${f.liner_int}`
-                            : `${f.liner_ext} / ${f.onda_1} / ${f.liner_int}`;
+                          const txt = [
+                            f.liner_ext,
+                            f.onda_1,
+                            f.entretapa,
+                            f.onda_2,
+                            f.onda_refuerzo ? `⚡${f.onda_refuerzo}` : '',
+                            f.liner_int
+                          ].filter(Boolean).join(' / ');
+                          const disp = evaluarDisponibilidadFormulaReceta(f, bobinaManual);
                           return (
                             <option key={f.id} value={f.id}>
-                              {f.formula_tipo === 'ORIGINAL' ? '⭐ ORIGINAL' : `🔄 ALT #${idx}`}: {txt}
+                              {disp.completa ? '✅' : '⚠️'} {f.formula_tipo === 'ORIGINAL' ? '⭐ ORIGINAL' : `🔄 ALT #${idx}`}
+                              {f.es_dual_arch ? ' [DUAL ARCH]' : ''}: {txt} ({disp.completa ? `Stock OK ${bobinaManual}mm` : `Falta ${disp.faltan} papel(es)`})
                             </option>
                           );
                         })}
@@ -1886,8 +1825,9 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   
                   {(() => {
                     const mostrarDoble = esDobleOndaActual || forzarDobleOndaManual;
+                    const esSFManual = ondaClaveActual === 'SF' && !mostrarDoble;
                     const estacionesManual = [
-                      { key: 'liner_ext', label: 'Liner Ext' },
+                      ...(!esSFManual ? [{ key: 'liner_ext', label: 'Liner Ext' }] : []),
                       { key: 'onda_1', label: 'Onda 1' },
                       ...(!mostrarDoble && usarDualArch ? [{ key: 'onda_refuerzo', label: '⚡ Refuerzo Onda 1 (Dual Arch)' }] : []),
                       ...(mostrarDoble ? [
@@ -1919,7 +1859,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                               checked={usarDualArch}
                               onChange={(e) => setUsarDualArch(e.target.checked)}
                             />
-                            ⚡ Dual Arch ({mostrarDoble ? 'Refuerzo Onda 2 → 6 papeles' : 'Refuerzo Onda 1 → 4 papeles'})
+                            ⚡ Dual Arch ({mostrarDoble ? 'Refuerzo Onda 2 → 6 papeles' : esSFManual ? 'Refuerzo Onda 1 → 3 papeles' : 'Refuerzo Onda 1 → 4 papeles'})
                           </label>
                         </div>
 
@@ -2414,7 +2354,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
             <div style={{ overflowY: 'auto', padding: '10px 16px', flex: 1 }}>
               {catalogoPapeles.length === 0 ? (
                 <p style={{ textAlign: 'center', color: '#b45309', backgroundColor: '#fef3c7', padding: '14px', borderRadius: '8px', fontSize: '0.85rem' }}>
-                  ⚠️ El Catálogo Oficial está vacío. Importá <strong>REGISTRO DE PAPELES.csv</strong> una sola vez desde el botón verde <strong>📥 Importar CSV</strong>.
+                  ⚠️ El Catálogo Oficial está vacío. Sincronizá <strong>REGISTRO DE PAPELES.csv</strong> una sola vez desde <strong>📦 Sincronizar Lote</strong>.
                 </p>
               ) : (
                 catalogoPapeles
