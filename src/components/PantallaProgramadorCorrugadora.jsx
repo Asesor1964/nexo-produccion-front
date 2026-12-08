@@ -80,6 +80,9 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   // Edición de Matriz de Equivalencias por Clave (TMC1, TMC5...)
   const [claveEditando, setClaveEditando] = useState(null);
   const [nuevaAlternativaTexto, setNuevaAlternativaTexto] = useState('');
+  const [altDraft, setAltDraft] = useState({
+    liner_ext: '', onda_1: '', entretapa: '', onda_2: '', onda_refuerzo: '', liner_int: ''
+  });
 
   const [modalSyncAbierto, setModalSyncAbierto] = useState(false);
 
@@ -985,21 +988,88 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     }
   };
 
+  const esCodigoPapelOficial = (valor) => {
+    if (!valor) return false;
+    const v = String(valor).trim().toUpperCase();
+    const todasFuentes = [...(catalogoPapeles || []), ...(papelesStock || [])];
+    return todasFuentes.some((p) => String(p.codigo || '').trim().toUpperCase() === v);
+  };
+
   const guardarMatrizClave = async (e) => {
     e.preventDefault();
     if (!claveEditando) return;
+
+    const esDoble = Boolean(
+      claveEditando.es_doble_onda || claveEditando.onda === 'CB' || claveEditando.onda === 'CE'
+    );
+    const esDual = Boolean(claveEditando.es_dual_arch);
+
+    const capasRequeridas = [
+      { campo: 'liner_ext_ideal', label: '1. Liner Exterior Ideal' },
+      { campo: 'medium_ideal', label: '2. Onda 1 / Medium Ideal' },
+      ...(!esDoble && esDual
+        ? [{ campo: 'onda_refuerzo_ideal', label: '3. Refuerzo Onda 1 (Dual Arch)' }]
+        : []),
+      ...(esDoble
+        ? [
+            { campo: 'entretapa_ideal', label: '3. Entretapa Ideal' },
+            { campo: 'onda2_ideal', label: '4. Onda 2 Ideal' },
+            ...(esDual
+              ? [{ campo: 'onda_refuerzo_ideal', label: '5. Refuerzo Onda 2 (Dual Arch)' }]
+              : [])
+          ]
+        : []),
+      {
+        campo: 'liner_int_ideal',
+        label: `${esDoble ? (esDual ? '6' : '5') : (esDual ? '4' : '3')}. Liner Interior Ideal`
+      }
+    ];
+
+    const errores = [];
+    for (const c of capasRequeridas) {
+      const val = claveEditando[c.campo];
+      if (!val || !String(val).trim()) {
+        errores.push(`• ${c.label}: falta seleccionar un papel.`);
+      } else if (!esCodigoPapelOficial(val)) {
+        errores.push(`• ${c.label}: "${val}" es genérico (reemplazalo por un código oficial).`);
+      }
+    }
+
+    if (errores.length > 0) {
+      alert(
+        `🚫 BLOQUEADO — No se puede guardar ${claveEditando.clave} con datos incompletos o genéricos:\n\n` +
+        errores.join('\n')
+      );
+      return;
+    }
+
+    const payloadLimpio = {
+      ...claveEditando,
+      es_doble_onda: esDoble,
+      es_dual_arch: esDual,
+      entretapa_ideal: esDoble ? claveEditando.entretapa_ideal : '',
+      onda2_ideal: esDoble ? claveEditando.onda2_ideal : '',
+      onda_refuerzo_ideal: esDual ? claveEditando.onda_refuerzo_ideal : ''
+    };
+
     try {
       const res = await apiFetch(`/api/corrugadora/claves/${encodeURIComponent(claveEditando.clave)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(claveEditando)
+        body: JSON.stringify(payloadLimpio)
       });
       if (res.ok) {
-        alert(`✅ Matriz de papeles y alternativas guardada para la clave ${claveEditando.clave}.`);
+        alert(`✅ Clave ${claveEditando.clave} guardada 100% con códigos oficiales.`);
         setClaveEditando(null);
+        setAltDraft({ liner_ext: '', onda_1: '', entretapa: '', onda_2: '', onda_refuerzo: '', liner_int: '' });
         cargarContexto();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        alert(`❌ Error al guardar: ${data.error || 'No se pudo actualizar la clave'}`);
       }
-    } catch (e) {}
+    } catch (err) {
+      alert('❌ Error de conexión al guardar la clave.');
+    }
   };
 
   const obtenerGramajePapel = (valor) => {
@@ -1336,231 +1406,296 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       {modoVista === 'MATRIZ_CLAVES' && (
         <div style={{ backgroundColor: '#fff', padding: '1.5rem', borderRadius: '10px', boxShadow: '0 4px 10px rgba(0,0,0,0.06)', borderTop: '5px solid #d97706', marginBottom: '1.5rem' }}>
           <h3 style={{ marginTop: 0, color: '#92400e' }}>📜 Configuración de Claves de Material (T*) y Papeles Alternativos Aprobados</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: '1.5rem' }}>
-            <div style={{ borderRight: '1px solid #e2e8f0', paddingRight: '1rem', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '500px', overflowY: 'auto' }}>
-              {claves.filter(c => esClaveCorrugadoraConversion(c.clave)).map(c => (
-                <button
-                  key={c.clave}
-                  type="button"
-                  onClick={() => setClaveEditando(c)}
-                  style={{
-                    padding: '10px 12px', textAlign: 'left', borderRadius: '6px',
-                    border: claveEditando?.clave === c.clave ? '2px solid #d97706' : '1px solid #cbd5e1',
-                    backgroundColor: claveEditando?.clave === c.clave ? '#fef3c7' : '#f8fafc',
-                    fontWeight: 'bold', cursor: 'pointer'
-                  }}
-                >
-                  {c.clave} <span style={{ fontSize: '0.75rem', color: '#64748b' }}>({c.onda || 'Onda C'})</span>
-                </button>
-              ))}
+          <div style={{ display: 'grid', gridTemplateColumns: '275px 1fr', gap: '1.5rem' }}>
+            <div style={{ borderRight: '1px solid #e2e8f0', paddingRight: '1rem', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '540px', overflowY: 'auto' }}>
+              {claves.filter(c => esClaveCorrugadoraConversion(c.clave)).map(c => {
+                const esDobleItem = Boolean(c.es_doble_onda || c.onda === 'CB' || c.onda === 'CE');
+                const claveLista =
+                  esCodigoPapelOficial(c.liner_ext_ideal) &&
+                  esCodigoPapelOficial(c.medium_ideal) &&
+                  esCodigoPapelOficial(c.liner_int_ideal) &&
+                  (!esDobleItem || (esCodigoPapelOficial(c.entretapa_ideal) && esCodigoPapelOficial(c.onda2_ideal))) &&
+                  (!c.es_dual_arch || esCodigoPapelOficial(c.onda_refuerzo_ideal));
+
+                return (
+                  <button
+                    key={c.clave}
+                    type="button"
+                    onClick={() => {
+                      setClaveEditando(c);
+                      setAltDraft({ liner_ext: '', onda_1: '', entretapa: '', onda_2: '', onda_refuerzo: '', liner_int: '' });
+                    }}
+                    style={{
+                      padding: '9px 12px', textAlign: 'left', borderRadius: '6px',
+                      border: claveEditando?.clave === c.clave ? '2px solid #d97706' : '1px solid #cbd5e1',
+                      backgroundColor: claveEditando?.clave === c.clave ? '#fef3c7' : '#f8fafc',
+                      fontWeight: 'bold', cursor: 'pointer',
+                      display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px'
+                    }}
+                  >
+                    <span>
+                      {c.clave}{' '}
+                      <span style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                        ({c.onda || 'C'}{c.es_dual_arch ? '+DA' : ''})
+                      </span>
+                    </span>
+                    <span title={claveLista ? '100% códigos oficiales' : 'Tiene papeles genéricos o incompletos'} style={{ fontSize: '0.78rem' }}>
+                      {claveLista ? '✅' : '⚠️'}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
-            {claveEditando && (
-              <form onSubmit={guardarMatrizClave}>
-                {(() => {
-                  const esDobleEdit = Boolean(
-                    claveEditando.es_doble_onda || claveEditando.onda === 'CB' || claveEditando.onda === 'CE'
-                  );
+            {claveEditando && (() => {
+              const esDobleEdit = Boolean(
+                claveEditando.es_doble_onda || claveEditando.onda === 'CB' || claveEditando.onda === 'CE'
+              );
 
-                  const fuentePapeles =
-                    catalogoPapeles.length > 0 ? catalogoPapeles : papelesStock;
+              const fuentePapeles =
+                catalogoPapeles.length > 0 ? catalogoPapeles : papelesStock;
 
-                  const opcionesPapelesReales = Array.from(
-                    new Map(
-                      fuentePapeles
-                        .filter((p) => p && p.codigo)
-                        .map((p) => [
-                          p.codigo,
-                          { codigo: p.codigo, nombre: p.nombre || p.codigo, gramaje: p.gramaje || '' }
-                        ])
-                    ).values()
-                  ).sort((a, b) => String(a.codigo).localeCompare(String(b.codigo)));
+              const opcionesPapelesReales = Array.from(
+                new Map(
+                  fuentePapeles
+                    .filter((p) => p && p.codigo)
+                    .map((p) => [
+                      p.codigo,
+                      { codigo: p.codigo, nombre: p.nombre || p.codigo, gramaje: p.gramaje || '' }
+                    ])
+                ).values()
+              ).sort((a, b) => String(a.codigo).localeCompare(String(b.codigo)));
 
-                  const renderSelectPapel = (campo, label, esDualArch = false) => {
-                    const valorActual = claveEditando[campo] || '';
-                    const esGenerico =
-                      Boolean(valorActual) && !opcionesPapelesReales.some((p) => p.codigo === valorActual);
+              const renderSelectPapel = (campo, label, esDualArch = false) => {
+                const valorActual = claveEditando[campo] || '';
+                const esGenerico =
+                  Boolean(valorActual) && !opcionesPapelesReales.some((p) => p.codigo === valorActual);
 
-                    return (
-                      <div>
-                        <label
-                          style={{
-                            display: 'block',
-                            fontSize: '0.8rem',
-                            fontWeight: 'bold',
-                            marginBottom: '4px',
-                            color: esDualArch ? '#7c3aed' : '#1e293b'
-                          }}
-                        >
-                          {label}
-                        </label>
-                        <select
-                          value={valorActual}
-                          onChange={(e) => setClaveEditando({ ...claveEditando, [campo]: e.target.value })}
-                          style={{
-                            width: '100%',
-                            padding: '7px',
-                            borderRadius: '6px',
-                            border: `1px solid ${esDualArch ? '#7c3aed' : esGenerico ? '#f59e0b' : '#cbd5e1'}`,
-                            backgroundColor: esGenerico ? '#fffbeb' : '#ffffff',
-                            fontSize: '0.82rem',
-                            boxSizing: 'border-box'
-                          }}
-                        >
-                          <option value="">-- Elegir papel con código --</option>
-                          {esGenerico && (
-                            <option value={valorActual} disabled>
-                              ⚠️ Genérico actual: {valorActual} (reemplazar)
-                            </option>
-                          )}
-                          {opcionesPapelesReales.map((p) => (
-                            <option key={p.codigo} value={p.codigo}>
-                              {p.codigo} — {p.nombre}{p.gramaje ? ` (${p.gramaje}g)` : ''}
-                            </option>
+                return (
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '0.8rem',
+                        fontWeight: 'bold',
+                        marginBottom: '4px',
+                        color: esDualArch ? '#7c3aed' : '#1e293b'
+                      }}
+                    >
+                      {label}
+                    </label>
+                    <select
+                      value={valorActual}
+                      onChange={(e) => setClaveEditando({ ...claveEditando, [campo]: e.target.value })}
+                      style={{
+                        width: '100%',
+                        padding: '7px',
+                        borderRadius: '6px',
+                        border: `1px solid ${esDualArch ? '#7c3aed' : esGenerico ? '#f59e0b' : '#cbd5e1'}`,
+                        backgroundColor: esGenerico ? '#fffbeb' : '#ffffff',
+                        fontSize: '0.82rem',
+                        boxSizing: 'border-box'
+                      }}
+                    >
+                      <option value="">-- Elegir papel con código --</option>
+                      {esGenerico && (
+                        <option value={valorActual} disabled>
+                          ⚠️ Genérico actual: {valorActual} (reemplazar)
+                        </option>
+                      )}
+                      {opcionesPapelesReales.map((p) => (
+                        <option key={p.codigo} value={p.codigo}>
+                          {p.codigo} — {p.nombre}{p.gramaje ? ` (${p.gramaje}g)` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              };
+
+              const estacionesAlt = [
+                { key: 'liner_ext', label: '1. Liner Ext' },
+                { key: 'onda_1', label: '2. Onda 1' },
+                ...(!esDobleEdit && claveEditando.es_dual_arch ? [{ key: 'onda_refuerzo', label: '3. ⚡ Dual Arch' }] : []),
+                ...(esDobleEdit
+                  ? [
+                      { key: 'entretapa', label: '3. Entretapa' },
+                      { key: 'onda_2', label: '4. Onda 2' },
+                      ...(claveEditando.es_dual_arch ? [{ key: 'onda_refuerzo', label: '5. ⚡ Dual Arch' }] : [])
+                    ]
+                  : []),
+                {
+                  key: 'liner_int',
+                  label: `${esDobleEdit ? (claveEditando.es_dual_arch ? '6' : '5') : (claveEditando.es_dual_arch ? '4' : '3')}. Liner Int`
+                }
+              ];
+
+              const agregarAlternativaOficial = () => {
+                const faltantes = estacionesAlt.filter((est) => !altDraft[est.key]);
+                if (faltantes.length > 0) {
+                  alert(`⚠️ Elegí código oficial en todas las capas de la alternativa:\n• ${faltantes.map(f => f.label).join('\n• ')}`);
+                  return;
+                }
+                const textoFormateado = estacionesAlt
+                  .map((est) => {
+                    const p = opcionesPapelesReales.find((x) => x.codigo === altDraft[est.key]);
+                    return p ? `${p.codigo}${p.gramaje ? ` ${p.gramaje}` : ''}` : altDraft[est.key];
+                  })
+                  .join(' + ');
+
+                const prev = Array.isArray(claveEditando.alternativas_aprobadas) ? claveEditando.alternativas_aprobadas : [];
+                if (!prev.includes(textoFormateado)) {
+                  setClaveEditando({ ...claveEditando, alternativas_aprobadas: [...prev, textoFormateado] });
+                }
+                setAltDraft({ liner_ext: '', onda_1: '', entretapa: '', onda_2: '', onda_refuerzo: '', liner_int: '' });
+              };
+
+              const resG = calcularResumenGramajeClave(claveEditando);
+              const kgPor1000m2050 = Math.round(2.05 * 1000 * (resG.total / 1000));
+
+              return (
+                <form onSubmit={guardarMatrizClave}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+                    <h4 style={{ margin: 0 }}>
+                      Editando Clave: <span style={{ color: '#d97706' }}>{claveEditando.clave}</span>
+                    </h4>
+                    <label style={{ fontSize: '0.84rem', fontWeight: 'bold', color: '#7c3aed', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(claveEditando.es_dual_arch)}
+                        onChange={(e) => setClaveEditando({ ...claveEditando, es_dual_arch: e.target.checked })}
+                      />
+                      ⚡ Habilitar Dual Arch ({esDobleEdit ? 'Refuerzo Onda 2 → 6 papeles' : 'Refuerzo Onda 1 → 4 papeles'})
+                    </label>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 'bold', marginBottom: '4px' }}>Tipo Onda:</label>
+                      <select
+                        value={claveEditando.onda || (claveEditando.es_doble_onda ? 'CB' : 'C')}
+                        onChange={(e) => {
+                          const nuevaOnda = e.target.value;
+                          const esDoble = nuevaOnda === 'CB' || nuevaOnda === 'CE';
+                          setClaveEditando({
+                            ...claveEditando,
+                            onda: nuevaOnda,
+                            es_doble_onda: esDoble
+                          });
+                        }}
+                        style={{ width: '100%', padding: '7px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 'bold', fontSize: '0.82rem' }}
+                      >
+                        <option value="B">Onda B ({claveEditando.es_dual_arch ? '4' : '3'} papeles)</option>
+                        <option value="C">Onda C ({claveEditando.es_dual_arch ? '4' : '3'} papeles)</option>
+                        <option value="E">Micro Onda E ({claveEditando.es_dual_arch ? '4' : '3'} papeles)</option>
+                        <option value="CB">Doble Onda CB ({claveEditando.es_dual_arch ? '6' : '5'} papeles)</option>
+                        <option value="CE">Doble Onda CE · Micro ({claveEditando.es_dual_arch ? '6' : '5'} papeles)</option>
+                      </select>
+                    </div>
+
+                    {renderSelectPapel('liner_ext_ideal', '1. Liner Exterior Ideal:')}
+                    {renderSelectPapel('medium_ideal', '2. Onda 1 / Medium Ideal:')}
+
+                    {!esDobleEdit && claveEditando.es_dual_arch &&
+                      renderSelectPapel('onda_refuerzo_ideal', '3. ⚡ Refuerzo Onda 1 (Dual Arch):', true)}
+
+                    {esDobleEdit && (
+                      <>
+                        {renderSelectPapel('entretapa_ideal', '3. Entretapa Ideal:')}
+                        {renderSelectPapel('onda2_ideal', '4. Onda 2 Ideal:')}
+                        {claveEditando.es_dual_arch &&
+                          renderSelectPapel('onda_refuerzo_ideal', '5. ⚡ Refuerzo Onda 2 (Dual Arch):', true)}
+                      </>
+                    )}
+
+                    {renderSelectPapel(
+                      'liner_int_ideal',
+                      `${esDobleEdit ? (claveEditando.es_dual_arch ? '6' : '5') : (claveEditando.es_dual_arch ? '4' : '3')}. Liner Interior Ideal:`
+                    )}
+                  </div>
+
+                  <div style={{
+                    marginBottom: '12px', padding: '10px 14px', borderRadius: '8px',
+                    backgroundColor: resG.total > 0 ? '#f0fdf4' : '#fffbeb',
+                    border: `1px solid ${resG.total > 0 ? '#86efac' : '#fde68a'}`,
+                    display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px'
+                  }}>
+                    <div style={{ fontSize: '0.84rem', color: '#0f172a' }}>
+                      <strong>⚖️ Gramaje Efectivo Calculado:</strong>{' '}
+                      {resG.total > 0 ? (
+                        <span style={{ color: '#15803d', fontWeight: 'bold', fontSize: '0.98rem' }}>
+                          {resG.total} g/m²
+                        </span>
+                      ) : (
+                        <span style={{ color: '#b45309' }}>
+                          Elegí códigos de Procusto (ej: OE11 RAI, B01 TUC) para calcular el peso real
+                        </span>
+                      )}
+                      {resG.detalle.length > 0 && (
+                        <div style={{ fontSize: '0.75rem', color: '#475569', marginTop: '3px' }}>
+                          {resG.detalle.map((d, i) => (
+                            <span key={i} style={{ marginRight: '10px' }}>
+                              {d.nombre}: <strong>{d.val}</strong> ({d.gramaje > 0 ? `${d.gramaje}g × ${d.factor} = ${d.efectivo}g` : 'sin gramaje'})
+                            </span>
                           ))}
-                        </select>
-                      </div>
-                    );
-                  };
-
-                  return (
-                    <>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
-                        <h4 style={{ margin: 0 }}>
-                          Editando Clave: <span style={{ color: '#d97706' }}>{claveEditando.clave}</span>
-                        </h4>
-                        <label style={{ fontSize: '0.84rem', fontWeight: 'bold', color: '#7c3aed', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <input
-                            type="checkbox"
-                            checked={Boolean(claveEditando.es_dual_arch)}
-                            onChange={(e) => setClaveEditando({ ...claveEditando, es_dual_arch: e.target.checked })}
-                          />
-                          ⚡ Habilitar Dual Arch ({esDobleEdit ? 'Refuerzo Onda 2 → 6 papeles' : 'Refuerzo Onda 1 → 4 papeles'})
-                        </label>
-                      </div>
-
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '10px', marginBottom: '12px' }}>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 'bold', marginBottom: '4px' }}>Tipo Onda:</label>
-                          <select
-                            value={claveEditando.onda || (claveEditando.es_doble_onda ? 'CB' : 'C')}
-                            onChange={(e) => {
-                              const nuevaOnda = e.target.value;
-                              const esDoble = nuevaOnda === 'CB' || nuevaOnda === 'CE';
-                              setClaveEditando({
-                                ...claveEditando,
-                                onda: nuevaOnda,
-                                es_doble_onda: esDoble
-                              });
-                            }}
-                            style={{ width: '100%', padding: '7px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 'bold', fontSize: '0.82rem' }}
-                          >
-                            <option value="B">Onda B ({claveEditando.es_dual_arch ? '4' : '3'} papeles)</option>
-                            <option value="C">Onda C ({claveEditando.es_dual_arch ? '4' : '3'} papeles)</option>
-                            <option value="E">Micro Onda E ({claveEditando.es_dual_arch ? '4' : '3'} papeles)</option>
-                            <option value="CB">Doble Onda CB ({claveEditando.es_dual_arch ? '6' : '5'} papeles)</option>
-                            <option value="CE">Doble Onda CE · Micro ({claveEditando.es_dual_arch ? '6' : '5'} papeles)</option>
-                          </select>
-                        </div>
-
-                        {renderSelectPapel('liner_ext_ideal', '1. Liner Exterior Ideal:')}
-                        {renderSelectPapel('medium_ideal', '2. Onda 1 / Medium Ideal:')}
-
-                        {!esDobleEdit && claveEditando.es_dual_arch &&
-                          renderSelectPapel('onda_refuerzo_ideal', '3. ⚡ Refuerzo Onda 1 (Dual Arch):', true)}
-
-                        {esDobleEdit && (
-                          <>
-                            {renderSelectPapel('entretapa_ideal', '3. Entretapa Ideal:')}
-                            {renderSelectPapel('onda2_ideal', '4. Onda 2 Ideal:')}
-                            {claveEditando.es_dual_arch &&
-                              renderSelectPapel('onda_refuerzo_ideal', '5. ⚡ Refuerzo Onda 2 (Dual Arch):', true)}
-                          </>
-                        )}
-
-                        {renderSelectPapel(
-                          'liner_int_ideal',
-                          `${esDobleEdit ? (claveEditando.es_dual_arch ? '6' : '5') : (claveEditando.es_dual_arch ? '4' : '3')}. Liner Interior Ideal:`
-                        )}
-                      </div>
-                    </>
-                  );
-                })()}
-
-                {(() => {
-                  const resG = calcularResumenGramajeClave(claveEditando);
-                  const kgPor1000m2050 = Math.round(2.05 * 1000 * (resG.total / 1000));
-                  return (
-                    <div style={{
-                      marginBottom: '12px', padding: '10px 14px', borderRadius: '8px',
-                      backgroundColor: resG.total > 0 ? '#f0fdf4' : '#fffbeb',
-                      border: `1px solid ${resG.total > 0 ? '#86efac' : '#fde68a'}`,
-                      display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px'
-                    }}>
-                      <div style={{ fontSize: '0.84rem', color: '#0f172a' }}>
-                        <strong>⚖️ Gramaje Efectivo Calculado:</strong>{' '}
-                        {resG.total > 0 ? (
-                          <span style={{ color: '#15803d', fontWeight: 'bold', fontSize: '0.98rem' }}>
-                            {resG.total} g/m²
-                          </span>
-                        ) : (
-                          <span style={{ color: '#b45309' }}>
-                            Elegí códigos de Procusto (ej: OE11 RAI, B01 TUC) para calcular el peso real
-                          </span>
-                        )}
-                        {resG.detalle.length > 0 && (
-                          <div style={{ fontSize: '0.75rem', color: '#475569', marginTop: '3px' }}>
-                            {resG.detalle.map((d, i) => (
-                              <span key={i} style={{ marginRight: '10px' }}>
-                                {d.nombre}: <strong>{d.val}</strong> ({d.gramaje > 0 ? `${d.gramaje}g × ${d.factor} = ${d.efectivo}g` : 'sin gramaje'})
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      {resG.total > 0 && (
-                        <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#0369a1', backgroundColor: '#e0f2fe', padding: '4px 10px', borderRadius: '6px' }}>
-                          📏 Ref. 1.000 mts (2050 mm) ≈ {kgPor1000m2050.toLocaleString('es-AR')} kg
                         </div>
                       )}
                     </div>
-                  );
-                })()}
-
-                <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', marginBottom: '12px' }}>
-                  <label style={{ fontSize: '0.84rem', fontWeight: 'bold', display: 'block', marginBottom: '6px' }}>
-                    🔄 Papeles / Gramajes Alternativos Aprobados por Stock:
-                  </label>
-                  <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
-                    <input type="text" placeholder="Ej: Kraft 165g + Onda 125g + Kraft 150g" value={nuevaAlternativaTexto} onChange={e => setNuevaAlternativaTexto(e.target.value)} style={{ flex: 1, padding: '7px', borderRadius: '5px', border: '1px solid #ccc' }} />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!nuevaAlternativaTexto.trim()) return;
-                        const prev = Array.isArray(claveEditando.alternativas_aprobadas) ? claveEditando.alternativas_aprobadas : [];
-                        setClaveEditando({ ...claveEditando, alternativas_aprobadas: [...prev, nuevaAlternativaTexto.trim()] });
-                        setNuevaAlternativaTexto('');
-                      }}
-                      style={{ padding: '7px 14px', backgroundColor: '#0284c7', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer' }}
-                    >
-                      + Agregar Alternativa
-                    </button>
+                    {resG.total > 0 && (
+                      <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#0369a1', backgroundColor: '#e0f2fe', padding: '4px 10px', borderRadius: '6px' }}>
+                        📏 Ref. 1.000 mts (2050 mm) ≈ {kgPor1000m2050.toLocaleString('es-AR')} kg
+                      </div>
+                    )}
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                    {(Array.isArray(claveEditando.alternativas_aprobadas) ? claveEditando.alternativas_aprobadas : []).map((alt, i) => (
-                      <span key={i} style={{ backgroundColor: '#e0f2fe', color: '#0369a1', padding: '4px 10px', borderRadius: '15px', fontSize: '0.8rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        {alt}
-                        <button type="button" onClick={() => setClaveEditando({ ...claveEditando, alternativas_aprobadas: claveEditando.alternativas_aprobadas.filter((_, idx) => idx !== i) })} style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontWeight: 'bold' }}>✖</button>
-                      </span>
-                    ))}
-                  </div>
-                </div>
 
-                <button type="submit" style={{ padding: '10px 20px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>
-                  💾 Guardar Configuración de Clave {claveEditando.clave}
-                </button>
-              </form>
-            )}
+                  <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', marginBottom: '12px' }}>
+                    <label style={{ fontSize: '0.84rem', fontWeight: 'bold', display: 'block', marginBottom: '6px', color: '#0f172a' }}>
+                      🔄 Papeles / Gramajes Alternativos Aprobados (Solo Códigos Oficiales):
+                    </label>
+                    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${estacionesAlt.length}, minmax(135px, 1fr)) auto`, gap: '6px', alignItems: 'end', marginBottom: '8px' }}>
+                      {estacionesAlt.map((est) => (
+                        <div key={est.key}>
+                          <span style={{ display: 'block', fontSize: '0.72rem', fontWeight: 'bold', color: '#475569', marginBottom: '2px' }}>
+                            {est.label}
+                          </span>
+                          <select
+                            value={altDraft[est.key] || ''}
+                            onChange={(e) => setAltDraft({ ...altDraft, [est.key]: e.target.value })}
+                            style={{ width: '100%', padding: '6px', borderRadius: '5px', border: '1px solid #cbd5e1', fontSize: '0.78rem', backgroundColor: '#fff' }}
+                          >
+                            <option value="">-- Código --</option>
+                            {opcionesPapelesReales.map((p) => (
+                              <option key={p.codigo} value={p.codigo}>
+                                {p.codigo} ({p.gramaje}g)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={agregarAlternativaOficial}
+                        style={{ padding: '7px 12px', backgroundColor: '#0284c7', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', whiteSpace: 'nowrap', fontSize: '0.8rem' }}
+                      >
+                        + Agregar Alternativa
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {(Array.isArray(claveEditando.alternativas_aprobadas) ? claveEditando.alternativas_aprobadas : []).map((alt, i) => (
+                        <span key={i} style={{ backgroundColor: '#e0f2fe', color: '#0369a1', padding: '4px 10px', borderRadius: '15px', fontSize: '0.8rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          {alt}
+                          <button type="button" onClick={() => setClaveEditando({ ...claveEditando, alternativas_aprobadas: claveEditando.alternativas_aprobadas.filter((_, idx) => idx !== i) })} style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', fontWeight: 'bold' }}>✖</button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button type="submit" style={{ padding: '10px 20px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>
+                    💾 Guardar Configuración de Clave {claveEditando.clave}
+                  </button>
+                </form>
+              );
+            })()}
           </div>
         </div>
       )}
