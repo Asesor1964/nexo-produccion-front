@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';        
 import { apiFetch } from '../services/api';
 import { imprimirOrdenesCorrugado } from '../utils/imprimirOrdenCorrugado';
 import ModalSincronizadorLote from './ModalSincronizadorLote';
@@ -42,6 +42,8 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [soloAnchoActual, setSoloAnchoActual] = useState(true);
 
   const habilitarPapelDesdeCatalogo = async (item) => {
+    const anchoDestino =
+      (modoVista === 'IA' && forzarAnchoBobina ? Number(forzarAnchoBobina) : Number(bobinaManual)) || 0;
     const res = await apiFetch('/api/corrugadora/stock-papeles/transito', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -50,13 +52,13 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         nombre: item.nombre || item.codigo,
         gramaje: Number(item.gramaje) || 125,
         tipo_papel: item.tipo_papel || 'EN TRANSITO',
-        ancho_mm: bobinaManual || 0
+        ancho_mm: anchoDestino
       })
     });
     const data = await res.json();
     if (res.ok) {
       setModalTransitoAbierto(false);
-      alert(`✅ ${item.codigo} (${item.gramaje}g) habilitado en tránsito para ${bobinaManual} mm.`);
+      alert(`✅ ${item.codigo} (${item.gramaje}g) habilitado en tránsito para ${anchoDestino} mm.`);
       cargarContexto();
     } else {
       alert(`❌ ${data.error}`);
@@ -140,6 +142,10 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   }, []);
 
   const anchosActivos = anchos.filter(a => a.activo).map(a => a.ancho_mm);
+  const anchoReferencia =
+    modoVista === 'IA'
+      ? (forzarAnchoBobina ? Number(forzarAnchoBobina) : 0)
+      : (Number(bobinaManual) || 0);
   const infoClaveActual = claves.find(c => c.clave === claveSeleccionada) || null;
   const ondaClaveActual = deducirOndaPorClave(claveSeleccionada, infoClaveActual);
   const esDobleOndaActual = ondaClaveActual === 'CB' || ondaClaveActual === 'CE';
@@ -208,12 +214,16 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const evaluarDisponibilidadFormulaReceta = (f, anchoMm) => {
     const tokens = [f.liner_ext, f.onda_1, f.entretapa, f.onda_2, f.onda_refuerzo, f.liner_int].filter(Boolean);
     if (tokens.length === 0) return { completa: false, faltan: 0 };
+    const anchoNum = Number(anchoMm) || 0;
     let faltan = 0;
     for (const tok of tokens) {
-      const cod = buscarBobinaEnStockPorToken(tok, anchoMm);
-      const tieneStock = cod && papelesStock.some(
-        p => p.codigo === cod && (!anchoMm || Number(p.ancho_mm) === Number(anchoMm)) && Number(p.stock_kg) > 0
-      );
+      const cod = buscarBobinaEnStockPorToken(tok, anchoNum);
+      const tieneStock = cod && papelesStock.some((p) => {
+        if (p.codigo !== cod || Number(p.stock_kg) <= 0) return false;
+        const ap = Number(p.ancho_mm) || 0;
+        if (anchoNum > 0) return ap === anchoNum;
+        return anchosActivos.includes(ap);
+      });
       if (!tieneStock) faltan++;
     }
     return { completa: faltan === 0, faltan };
@@ -341,12 +351,12 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     if (!f) return;
 
     const nuevaSeleccion = {
-      liner_ext: buscarBobinaEnStockPorToken(f.liner_ext, bobinaManual),
-      onda_1: buscarBobinaEnStockPorToken(f.onda_1, bobinaManual),
-      entretapa: f.es_doble_onda ? buscarBobinaEnStockPorToken(f.entretapa, bobinaManual) : '',
-      onda_2: f.es_doble_onda ? buscarBobinaEnStockPorToken(f.onda_2, bobinaManual) : '',
-      onda_refuerzo: f.es_dual_arch ? buscarBobinaEnStockPorToken(f.onda_refuerzo, bobinaManual) : '',
-      liner_int: buscarBobinaEnStockPorToken(f.liner_int, bobinaManual)
+      liner_ext: buscarBobinaEnStockPorToken(f.liner_ext, anchoReferencia),
+      onda_1: buscarBobinaEnStockPorToken(f.onda_1, anchoReferencia),
+      entretapa: f.es_doble_onda ? buscarBobinaEnStockPorToken(f.entretapa, anchoReferencia) : '',
+      onda_2: f.es_doble_onda ? buscarBobinaEnStockPorToken(f.onda_2, anchoReferencia) : '',
+      onda_refuerzo: f.es_dual_arch ? buscarBobinaEnStockPorToken(f.onda_refuerzo, anchoReferencia) : '',
+      liner_int: buscarBobinaEnStockPorToken(f.liner_int, anchoReferencia)
     };
 
     const partes = [
@@ -750,13 +760,15 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
   const renderOpcionesPortabobina = (puesto) => {
     const esPuestoOnda = puesto === 'onda_1' || puesto === 'onda_2' || puesto === 'onda_refuerzo';
-    const anchoObjetivo = Number(bobinaManual) || 0;
+    const anchoObjetivo = anchoReferencia;
 
-    // 1. Filtrar por ancho de corrida (si está activo el tilde) + siempre dejar los "en tránsito" (ancho 0 o stock <= 0)
+    // 1. Filtrar por ancho forzado/manual (si hay uno elegido) o por formatos activos (si dice "Todas las activas")
     const filtrados = papelesStock.filter((p) => {
-      if (!soloAnchoActual || !anchoObjetivo) return true;
+      if (!soloAnchoActual) return true;
       const anchoPap = Number(p.ancho_mm) || 0;
-      return anchoPap === anchoObjetivo || anchoPap === 0 || Number(p.stock_kg) <= 0;
+      if (anchoPap === 0 || Number(p.stock_kg) <= 0) return true;
+      if (anchoObjetivo > 0) return anchoPap === anchoObjetivo;
+      return anchosActivos.includes(anchoPap);
     });
 
     const esPapelOnda = (p) => {
@@ -1811,11 +1823,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                             f.onda_refuerzo ? `⚡${f.onda_refuerzo}` : '',
                             f.liner_int
                           ].filter(Boolean).join(' / ');
-                          const disp = evaluarDisponibilidadFormulaReceta(f, bobinaManual);
+                          const disp = evaluarDisponibilidadFormulaReceta(f, anchoReferencia);
                           return (
                             <option key={f.id} value={f.id}>
                               {disp.completa ? '✅' : '⚠️'} {f.formula_tipo === 'ORIGINAL' ? '⭐ ORIGINAL' : `🔄 ALT #${idx}`}
-                              {f.es_dual_arch ? ' [DUAL ARCH]' : ''}: {txt} ({disp.completa ? `Stock OK ${bobinaManual}mm` : `Falta ${disp.faltan} papel(es)`})
+                              {f.es_dual_arch ? ' [DUAL ARCH]' : ''}: {txt} ({disp.completa ? `Stock OK ${anchoReferencia > 0 ? `${anchoReferencia}mm` : 'activos'}` : `Falta ${disp.faltan} papel(es)`})
                             </option>
                           );
                         })}
@@ -1871,7 +1883,9 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                                 checked={soloAnchoActual}
                                 onChange={(e) => setSoloAnchoActual(e.target.checked)}
                               />
-                              🎯 Mostrar solo bobinas de {bobinaManual} mm (desmarcar para ver todos los anchos)
+                              {anchoReferencia > 0
+                                ? `🎯 Mostrar solo bobinas de ${anchoReferencia} mm (desmarcar para ver todos los anchos)`
+                                : `🎯 Mostrar solo formatos activos (${anchosActivos.join(', ')} mm)`}
                             </label>
 
                             <button
@@ -1930,9 +1944,17 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   </div>
                   <div>
                     <label style={{ fontSize: '0.78rem', fontWeight: 'bold', display: 'block', marginBottom: '4px' }}>Forzar Bobina (Opcional):</label>
-                    <select value={forzarAnchoBobina} onChange={(e) => setForzarAnchoBobina(e.target.value)} style={{ padding: '8px', borderRadius: '5px', border: '1px solid #cbd5e1', fontWeight: 'bold' }}>
-                      <option value="">-- Todas las activas --</option>
-                      {anchosActivos.map(a => <option key={a} value={a}>{a} mm</option>)}
+                    <select
+                       value={forzarAnchoBobina}
+                       onChange={(e) => {
+                         const val = e.target.value;
+                         setForzarAnchoBobina(val);
+                         if (val) setBobinaManual(Number(val));
+                       }}
+                       style={{ padding: '8px', borderRadius: '5px', border: '1px solid #cbd5e1', fontWeight: 'bold' }}
+                    >
+                       <option value="">-- Todas las activas --</option>
+                       {anchosActivos.map(a => <option key={a} value={a}>{a} mm</option>)}
                     </select>
                   </div>
                   <div>
