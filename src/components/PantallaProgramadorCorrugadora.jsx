@@ -763,10 +763,12 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       puestosObj = resolverPortabobinasDesdeStock(claveRef, rec) || {};
     }
 
-    // 2. Stock ya comprometido en otras tiradas activas de la Cola
+    // 2. Stock ya comprometido en otras tiradas activas de la Cola (SOLO del mismo ancho de bobina)
+    const anchoActualMm = Number(bobinaManual) || 0;
     const comprometidoPorCodigo = {};
     programasActivos.forEach((prog) => {
       if (editandoProgramaId && Number(prog.id) === Number(editandoProgramaId)) return;
+      if (anchoActualMm > 0 && Number(prog.ancho_bobina_mm) !== anchoActualMm) return;
       const asign = prog.portabobinas_asignados;
       if (!asign) return;
       const anchoM = (Number(prog.ancho_bobina_mm) || 0) / 1000;
@@ -785,7 +787,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     });
 
     // 3. Consumo de esta corrida agrupado por código de papel (por si 2 puestos usan el mismo papel)
-    const anchoM = (Number(bobinaManual) || 0) / 1000;
+    const anchoM = anchoActualMm / 1000;
     const mts = Number(metrosManuales) || 0;
     const kgPorMetroCodigo = {};
     const detallePuestos = [];
@@ -803,7 +805,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       detallePuestos.push({ puesto, codigo: info.codigo, gramaje: gr, factor, kg: Math.round(kgPuesto) });
     });
 
-    // 4. Evaluar tope máximo de metros y faltantes
+    // 4. Evaluar tope máximo de metros y faltantes (EXACTO por Código + Ancho mm)
     let maxMetros = Infinity;
     let papelLimitante = null;
     const faltantes = [];
@@ -811,7 +813,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     Object.entries(kgPorMetroCodigo).forEach(([codigo, kgXM]) => {
       if (kgXM <= 0) return;
       const stockTotal = papelesStock
-        .filter(p => p.codigo === codigo)
+        .filter(p => p.codigo === codigo && (!anchoActualMm || Number(p.ancho_mm) === anchoActualMm))
         .reduce((acc, p) => acc + (Number(p.stock_kg) || 0), 0);
       const disponible = Math.max(0, stockTotal - (comprometidoPorCodigo[codigo] || 0));
       const requerido = kgXM * mts;
@@ -819,11 +821,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
       if (topeMts < maxMetros) {
         maxMetros = topeMts;
-        papelLimitante = { codigo, disponible: Math.round(disponible), topeMts };
+        papelLimitante = { codigo: `${codigo} [${anchoActualMm}mm]`, disponible: Math.round(disponible), topeMts };
       }
       if (requerido > disponible + 0.5) {
         faltantes.push({
-          codigo,
+          codigo: `${codigo} [${anchoActualMm}mm]`,
           disponible: Math.round(disponible),
           requerido: Math.round(requerido),
           faltanKg: Math.ceil(requerido - disponible)
@@ -895,7 +897,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
             ))}
           </optgroup>
         )}
-      </>
+      </>                             
     );
   };
 
@@ -1173,14 +1175,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           >
             📜 Matriz Claves
           </button>
-          <label style={{
-            padding: '9px 14px', borderRadius: '8px', backgroundColor: '#0f766e', color: '#fff',
-            fontWeight: 'bold', cursor: 'pointer', fontSize: '0.86rem', display: 'flex', alignItems: 'center'
-          }}>
-            {importandoCSV ? '⏳ Importando...' : '📥 Importar CSV'}
-            <input type="file" accept=".csv" disabled={importandoCSV} onChange={handleImportarCSVCorrugadora} style={{ display: 'none' }} />
-          </label>
-
+          
           <button
             type="button"
             onClick={() => setModalSyncAbierto(true)}
