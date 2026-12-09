@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';        
+import { useState, useEffect } from 'react';
 import { apiFetch } from '../services/api';
 import { imprimirOrdenesCorrugado } from '../utils/imprimirOrdenCorrugado';
 import ModalSincronizadorLote from './ModalSincronizadorLote';
+import ModalEntrenamientoIA from './ModalEntrenamientoIA';
 
 export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [anchos, setAnchos] = useState([]);
@@ -35,35 +36,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   // 🛠️ MESA DE FORZADO / OVERRIDE MANUAL & EDICIÓN DE COLA
   const [modoVista, setModoVista] = useState('IA'); // 'IA' | 'MANUAL' | 'COLA' | 'MATRIZ_CLAVES'
   const [bobinaManual, setBobinaManual] = useState(2050);
-  const [pistasManuales, setPistasManuales] = useState([]); // [{ orden, salidas }]
+  const [pistasManuales, setPistasManuales] = useState([]); // [{ orden, salidas, reproceso_x2 }]
   const [metrosManuales, setMetrosManuales] = useState(500);
   const [editandoProgramaId, setEditandoProgramaId] = useState(null);
   const [autorizarSinStock, setAutorizarSinStock] = useState(false);
   const [soloAnchoActual, setSoloAnchoActual] = useState(true);
-
-  const habilitarPapelDesdeCatalogo = async (item) => {
-    const anchoDestino =
-      (modoVista === 'IA' && forzarAnchoBobina ? Number(forzarAnchoBobina) : Number(bobinaManual)) || 0;
-    const res = await apiFetch('/api/corrugadora/stock-papeles/transito', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        codigo: item.codigo,
-        nombre: item.nombre || item.codigo,
-        gramaje: Number(item.gramaje) || 125,
-        tipo_papel: item.tipo_papel || 'EN TRANSITO',
-        ancho_mm: anchoDestino
-      })
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setModalTransitoAbierto(false);
-      alert(`✅ ${item.codigo} (${item.gramaje}g) habilitado en tránsito para ${anchoDestino} mm.`);
-      cargarContexto();
-    } else {
-      alert(`❌ ${data.error}`);
-    }
-  };
 
   // Selector de Papel Ideal vs Papel Alternativo Manual (Reserva de Stock)
   const [usarPapelAlternativo, setUsarPapelAlternativo] = useState(false);
@@ -84,7 +61,9 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     liner_ext: '', onda_1: '', entretapa: '', onda_2: '', onda_refuerzo: '', liner_int: ''
   });
 
+  // Modales auxiliares
   const [modalSyncAbierto, setModalSyncAbierto] = useState(false);
+  const [modalEntrenamientoAbierto, setModalEntrenamientoAbierto] = useState(false);
 
   // Solo claves de Corrugadora de Conversión (todas empiezan con "T")
   const esClaveCorrugadoraConversion = (claveStr) =>
@@ -149,6 +128,30 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const infoClaveActual = claves.find(c => c.clave === claveSeleccionada) || null;
   const ondaClaveActual = deducirOndaPorClave(claveSeleccionada, infoClaveActual);
   const esDobleOndaActual = ondaClaveActual === 'CB' || ondaClaveActual === 'CE';
+
+  const habilitarPapelDesdeCatalogo = async (item) => {
+    const anchoDestino =
+      (modoVista === 'IA' && forzarAnchoBobina ? Number(forzarAnchoBobina) : Number(bobinaManual)) || 0;
+    const res = await apiFetch('/api/corrugadora/stock-papeles/transito', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        codigo: item.codigo,
+        nombre: item.nombre || item.codigo,
+        gramaje: Number(item.gramaje) || 125,
+        tipo_papel: item.tipo_papel || 'EN TRANSITO',
+        ancho_mm: anchoDestino
+      })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      setModalTransitoAbierto(false);
+      alert(`✅ ${item.codigo} (${item.gramaje}g) habilitado en tránsito para ${anchoDestino} mm.`);
+      cargarContexto();
+    } else {
+      alert(`❌ ${data.error}`);
+    }
+  };
 
   // Fórmulas Originales y Alternativas para la clave actual (exacta o base, ej: "TMZ390 RH" -> "TMZ390")
   const formulasClaveActual = recetasFormulas.filter(f => {
@@ -495,7 +498,6 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       if (!portabobinas || Object.keys(portabobinas).length === 0) {
         portabobinas = resolverPortabobinasDesdeStock(prog.clave_material, receta, prog.ancho_bobina_mm);
       } else {
-        // Si ya tenía bobinas guardadas sin fabricante, completarlo desde stock
         const copia = {};
         Object.entries(portabobinas).forEach(([k, v]) => {
           const pap = papelesStock.find(p => p.codigo === v?.codigo);
@@ -576,9 +578,18 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     setEditandoProgramaId(null);
     setBobinaManual(prop.ancho_bobina_mm);
     setMetrosManuales(prop.metros_lineales);
-    const pistasMapeadas = prop.pistas.map(p => {
+    const pistasMapeadas = [];
+    (prop.pistas || []).forEach((p) => {
       const ordFull = pedidos.find(x => Number(x.numero_orden) === Number(p.numero_orden)) || p;
-      return { orden: ordFull, salidas: p.salidas };
+      const salTot = Number(p.salidas) || 1;
+      const tirasDobles = Number(p.tiras_dobles_reproceso) || (p.reproceso_x2 ? 1 : 0);
+      if (tirasDobles > 0 && salTot >= tirasDobles * 2) {
+        const simples = salTot - tirasDobles * 2;
+        if (simples > 0) pistasMapeadas.push({ orden: ordFull, salidas: simples, reproceso_x2: false });
+        pistasMapeadas.push({ orden: ordFull, salidas: tirasDobles, reproceso_x2: true });
+      } else {
+        pistasMapeadas.push({ orden: ordFull, salidas: salTot, reproceso_x2: false });
+      }
     });
     setPistasManuales(pistasMapeadas);
     setModoVista('MANUAL');
@@ -588,9 +599,18 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     setEditandoProgramaId(prog.id);
     setBobinaManual(Number(prog.ancho_bobina_mm) || 2050);
     setMetrosManuales(Number(prog.metros_lineales) || 500);
-    const pistasMapeadas = (prog.pistas_detalle || []).map(p => {
+    const pistasMapeadas = [];
+    (prog.pistas_detalle || []).forEach((p) => {
       const ordFull = pedidos.find(x => Number(x.numero_orden) === Number(p.numero_orden)) || p;
-      return { orden: ordFull, salidas: Number(p.salidas) || 1 };
+      const salTot = Number(p.salidas) || 1;
+      const tirasDobles = Number(p.tiras_dobles_reproceso) || (p.reproceso_x2 ? 1 : 0);
+      if (tirasDobles > 0 && salTot >= tirasDobles * 2) {
+        const simples = salTot - tirasDobles * 2;
+        if (simples > 0) pistasMapeadas.push({ orden: ordFull, salidas: simples, reproceso_x2: false });
+        pistasMapeadas.push({ orden: ordFull, salidas: tirasDobles, reproceso_x2: true });
+      } else {
+        pistasMapeadas.push({ orden: ordFull, salidas: salTot, reproceso_x2: false });
+      }
     });
     setPistasManuales(pistasMapeadas);
     setUsarPapelAlternativo(Boolean(prog.es_alternativa_manual));
@@ -599,15 +619,22 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   };
 
   const agregarOrdenAMesaManual = (ord) => {
-    if (pistasManuales.some(p => Number(p.orden.numero_orden) === Number(ord.numero_orden))) return;
-    setPistasManuales([...pistasManuales, { orden: ord, salidas: 1 }]);
+    const vecesYaEnMesa = pistasManuales.filter(p => Number(p.orden.numero_orden) === Number(ord.numero_orden)).length;
+    if (vecesYaEnMesa >= 2) return;
+    setPistasManuales([...pistasManuales, { orden: ord, salidas: 1, reproceso_x2: vecesYaEnMesa === 1 }]);
     setModoVista('MANUAL');
   };
 
   const cambiarSalidasManual = (idx, delta) => {
     const copia = [...pistasManuales];
-    const nueva = Math.max(1, Math.min(6, copia[idx].salidas + delta));
+    const nueva = Math.max(1, Math.min(5, copia[idx].salidas + delta));
     copia[idx].salidas = nueva;
+    setPistasManuales(copia);
+  };
+
+  const toggleReprocesoManual = (idx) => {
+    const copia = [...pistasManuales];
+    copia[idx] = { ...copia[idx], reproceso_x2: !copia[idx].reproceso_x2 };
     setPistasManuales(copia);
   };
 
@@ -642,9 +669,65 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     } catch (e) {}
   };
 
-  const anchoOcupadoManual = pistasManuales.reduce((acc, p) => acc + (Number(p.orden.ancho_mm) || 0) * p.salidas, 0);
+  const getFactorReproceso = (pm) => (pm?.reproceso_x2 ? 2 : 1);
+  const anchoOcupadoManual = pistasManuales.reduce(
+    (acc, p) => acc + (Number(p.orden.ancho_mm) || 0) * p.salidas * getFactorReproceso(p),
+    0
+  );
+  const salidasSlitterManual = pistasManuales.reduce((acc, p) => acc + Number(p.salidas || 0), 0);
+  const planchasPorCorteManual = pistasManuales.reduce(
+    (acc, p) => acc + Number(p.salidas || 0) * getFactorReproceso(p),
+    0
+  );
   const trimManualMm = Number(bobinaManual) - anchoOcupadoManual;
   const trimManualPct = Number(bobinaManual) > 0 ? Number(((trimManualMm / Number(bobinaManual)) * 100).toFixed(2)) : 0;
+
+  // Consolida filas de Mesa Manual por numero_orden (ej: 3 simples + 1 doble Reproceso ×2 = 5 planchas, 4 salidas Slitter)
+  const consolidarPistasManualesParaEnvio = () => {
+    const mapa = new Map();
+    pistasManuales.forEach((pm) => {
+      const numOrd = Number(pm.orden.numero_orden);
+      const mult = pm.reproceso_x2 ? 2 : 1;
+      const salSlitter = Number(pm.salidas) || 1;
+      const planchasEquiv = salSlitter * mult;
+      const tirasDobles = pm.reproceso_x2 ? salSlitter : 0;
+      const req = Number(pm.orden.planchas_originales || pm.orden.planchas_necesarias || pm.orden.cantidad_pendiente || 0);
+
+      if (mapa.has(numOrd)) {
+        const prev = mapa.get(numOrd);
+        prev.salidas += planchasEquiv;
+        prev.salidas_slitter += salSlitter;
+        prev.tiras_dobles_reproceso += tirasDobles;
+        prev.reproceso_x2 = prev.reproceso_x2 || Boolean(pm.reproceso_x2);
+      } else {
+        mapa.set(numOrd, {
+          numero_orden: pm.orden.numero_orden,
+          cliente: pm.orden.cliente,
+          producto_descripcion: pm.orden.producto_descripcion || '',
+          codigo_producto: pm.orden.codigo_producto || '',
+          trazados: pm.orden.trazados || '',
+          ancho_mm: Number(pm.orden.ancho_mm) || 0,
+          largo_mm: Number(pm.orden.largo_mm) || 0,
+          salidas: planchasEquiv,
+          salidas_slitter: salSlitter,
+          tiras_dobles_reproceso: tirasDobles,
+          reproceso_x2: Boolean(pm.reproceso_x2),
+          planchas_necesarias: req
+        });
+      }
+    });
+
+    return Array.from(mapa.values()).map((item) => {
+      const planchasT = Math.floor((metrosManuales * 1000) / (item.largo_mm || 1000)) * item.salidas;
+      return {
+        ...item,
+        ancho_ocupado_mm: item.ancho_mm * item.salidas,
+        ancho_tira_reproceso_mm: item.reproceso_x2 ? item.ancho_mm * 2 : 0,
+        planchas_tirada: planchasT,
+        cumplimiento_pct: item.planchas_necesarias > 0 ? Math.round((planchasT / item.planchas_necesarias) * 100) : 0
+      };
+    });
+  };
 
   const obtenerFactorOndaFront = (ondaStr, puesto) => {
     const o = String(ondaStr || 'C').trim().toUpperCase();
@@ -847,7 +930,6 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         .map(([k, v]) => `${k.toUpperCase()}: ${v.codigo} (${v.gramaje}g)`)
         .join(' | ');
     } else {
-      // Auto-asignar bobinas reales del stock (código + fabricante) según RECETAS.csv / CLAVES.csv
       portabobinasPayload = resolverPortabobinasDesdeStock(claveFinal, null, payloadBase.ancho_bobina_mm);
       if (portabobinasPayload) {
         papelFinal = Object.values(portabobinasPayload).map(v => v.codigo).join(' - ');
@@ -874,8 +956,8 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         body: JSON.stringify({
           ...payloadBase,
           papel_utilizado: papelFinal,
-          es_alternativa_manual: usarPapelAlternativo,
-          motivo_alternativa: motivoAlternativa,
+          es_alternativa_manual: payloadBase.es_alternativa_manual ?? usarPapelAlternativo,
+          motivo_alternativa: payloadBase.motivo_alternativa ?? motivoAlternativa,
           habilitar_en_conversion: habilitarConversionAlAprobar,
           portabobinas_asignados: portabobinasPayload
         })
@@ -1068,13 +1150,15 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     setModoVista('IA');
     try {
       const bobinasEnvio = forzarAnchoBobina ? [Number(forzarAnchoBobina)] : anchosActivos;
+      const gramajeEst = calcularResumenGramajeClave(infoClaveActual).total || Number(infoClaveActual?.gramaje_total_teorico) || 420;
       const res = await apiFetch('/api/corrugadora/plan-completo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ordenes: elegidas,
           bobinas: bobinasEnvio,
-          trim_maximo_pct: Number(trimMaxPct) || 5.5
+          trim_maximo_pct: Number(trimMaxPct) || 5.5,
+          gramaje_m2: gramajeEst
         })
       });
       const data = await res.json();
@@ -1097,6 +1181,8 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     if (pct <= 4.5) return '#d97706';
     return '#dc2626';
   };
+
+  const anchoModalTransito = anchoReferencia || bobinaManual;
 
   return (
     <div style={{ padding: '1.2rem 1.5rem', maxWidth: '1480px', margin: '0 auto', fontFamily: 'sans-serif', boxSizing: 'border-box' }}>
@@ -1172,6 +1258,14 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
             style={{ padding: '9px 14px', borderRadius: '8px', backgroundColor: '#0f766e', color: '#fff', border: 'none', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.86rem' }}
           >
             📦 Sincronizar Lote
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setModalEntrenamientoAbierto(true)}
+            style={{ padding: '9px 14px', borderRadius: '8px', backgroundColor: '#4c1d95', color: '#fff', border: 'none', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.86rem' }}
+          >
+            🎓 Entrenar IA
           </button>
 
           {onIrAStock && (
@@ -1269,7 +1363,10 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         return (
                           <span key={`${p.numero_orden}-${iP}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                             {iP > 0 && <strong style={{ color: '#94a3b8', marginRight: '2px' }}>+</strong>}
-                            <span>OP #{p.numero_orden} ({p.salidas}×{p.ancho_mm}mm · {p.planchas_tirada} pl.)</span>
+                            <span>
+                              OP #{p.numero_orden} ({p.salidas}×{p.ancho_mm}mm · {p.planchas_tirada} pl.)
+                              {p.reproceso_x2 && <strong style={{ color: '#b45309', marginLeft: '3px' }}>✂️×2</strong>}
+                            </span>
                             {cump && (
                               <span
                                 title={cump.requerida > 0
@@ -1875,45 +1972,43 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                           </label>
                         </div>
 
-                        <>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
-                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 'bold', color: '#0369a1', cursor: 'pointer' }}>
-                              <input
-                                type="checkbox"
-                                checked={soloAnchoActual}
-                                onChange={(e) => setSoloAnchoActual(e.target.checked)}
-                              />
-                              {anchoReferencia > 0
-                                ? `🎯 Mostrar solo bobinas de ${anchoReferencia} mm (desmarcar para ver todos los anchos)`
-                                : `🎯 Mostrar solo formatos activos (${anchosActivos.join(', ')} mm)`}
-                            </label>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 'bold', color: '#0369a1', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={soloAnchoActual}
+                              onChange={(e) => setSoloAnchoActual(e.target.checked)}
+                            />
+                            {anchoReferencia > 0
+                              ? `🎯 Mostrar solo bobinas de ${anchoReferencia} mm (desmarcar para ver todos los anchos)`
+                              : `🎯 Mostrar solo formatos activos (${anchosActivos.join(', ')} mm)`}
+                          </label>
 
-                            <button
-                              type="button"
-                              onClick={() => { setBusquedaCatalogo(''); setModalTransitoAbierto(true); }}
-                              style={{ padding: '4px 10px', backgroundColor: '#0369a1', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.76rem' }}
-                            >
-                              ➕ Cargar papel recién llegado / en tránsito
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => { setBusquedaCatalogo(''); setModalTransitoAbierto(true); }}
+                            style={{ padding: '4px 10px', backgroundColor: '#0369a1', color: '#fff', border: 'none', borderRadius: '5px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.76rem' }}
+                          >
+                            ➕ Cargar papel recién llegado / en tránsito
+                          </button>
+                        </div>
 
-                          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${estacionesManual.length}, minmax(135px, 1fr))`, gap: '8px', marginBottom: '10px' }}>
-                            {estacionesManual.map((est, idx) => (
-                              <div key={est.key}>
-                                <label style={{ fontSize: '0.75rem', fontWeight: 'bold', display: 'block', marginBottom: '3px', color: est.key === 'onda_refuerzo' ? '#7c3aed' : '#92400e' }}>
-                                  {idx + 1}. {est.label}:
-                                </label>
-                                <select
-                                  value={portabobinasManual[est.key] || ''}
-                                  onChange={(e) => setPortabobinasManual({ ...portabobinasManual, [est.key]: e.target.value })}
-                                  style={{ width: '100%', padding: '7px 5px', borderRadius: '5px', border: est.key === 'onda_refuerzo' ? '2px solid #7c3aed' : '1px solid #f59e0b', fontSize: '0.78rem', fontWeight: 'bold', backgroundColor: '#fff' }}
-                                >
-                                  {renderOpcionesPortabobina(est.key)}
-                                </select>
-                              </div>
-                            ))}
-                          </div>
-                        </>
+                        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${estacionesManual.length}, minmax(135px, 1fr))`, gap: '8px', marginBottom: '10px' }}>
+                          {estacionesManual.map((est, idx) => (
+                            <div key={est.key}>
+                              <label style={{ fontSize: '0.75rem', fontWeight: 'bold', display: 'block', marginBottom: '3px', color: est.key === 'onda_refuerzo' ? '#7c3aed' : '#92400e' }}>
+                                {idx + 1}. {est.label}:
+                              </label>
+                              <select
+                                value={portabobinasManual[est.key] || ''}
+                                onChange={(e) => setPortabobinasManual({ ...portabobinasManual, [est.key]: e.target.value })}
+                                style={{ width: '100%', padding: '7px 5px', borderRadius: '5px', border: est.key === 'onda_refuerzo' ? '2px solid #7c3aed' : '1px solid #f59e0b', fontSize: '0.78rem', fontWeight: 'bold', backgroundColor: '#fff' }}
+                              >
+                                {renderOpcionesPortabobina(est.key)}
+                              </select>
+                            </div>
+                          ))}
+                        </div>
                       </>
                     );
                   })()}
@@ -1945,16 +2040,16 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   <div>
                     <label style={{ fontSize: '0.78rem', fontWeight: 'bold', display: 'block', marginBottom: '4px' }}>Forzar Bobina (Opcional):</label>
                     <select
-                       value={forzarAnchoBobina}
-                       onChange={(e) => {
-                         const val = e.target.value;
-                         setForzarAnchoBobina(val);
-                         if (val) setBobinaManual(Number(val));
-                       }}
-                       style={{ padding: '8px', borderRadius: '5px', border: '1px solid #cbd5e1', fontWeight: 'bold' }}
+                      value={forzarAnchoBobina}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setForzarAnchoBobina(val);
+                        if (val) setBobinaManual(Number(val));
+                      }}
+                      style={{ padding: '8px', borderRadius: '5px', border: '1px solid #cbd5e1', fontWeight: 'bold' }}
                     >
-                       <option value="">-- Todas las activas --</option>
-                       {anchosActivos.map(a => <option key={a} value={a}>{a} mm</option>)}
+                      <option value="">-- Todas las activas --</option>
+                      {anchosActivos.map(a => <option key={a} value={a}>{a} mm</option>)}
                     </select>
                   </div>
                   <div>
@@ -1977,7 +2072,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   </button>
                 </div>
 
-                {/* PANEL PLAN COMPLETO EN CASCADA (SIEMPRE VISIBLE AL CALCULAR) */}
+                {/* PANEL PLAN COMPLETO EN CASCADA */}
                 {planCompleto && (
                   <div style={{ backgroundColor: '#faf5ff', border: '2px solid #7c3aed', borderRadius: '10px', padding: '14px', marginBottom: '16px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
@@ -2021,6 +2116,21 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                               {t.fusiona_cierre && (
                                 <span style={{ marginLeft: '8px', backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
                                   🎯 Cierre Fusionado
+                                </span>
+                              )}
+                              {t.cero_seteo_slitter && (
+                                <span style={{ marginLeft: '6px', backgroundColor: '#dcfce7', color: '#166534', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
+                                  ⚡ Cero Seteo Slitter
+                                </span>
+                              )}
+                              {t.requiere_reproceso_manual && (
+                                <span style={{ marginLeft: '6px', backgroundColor: '#fef3c7', color: '#b45309', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
+                                  ✂️ {t.total_salidas} pl/corte (Reproceso ×2)
+                                </span>
+                              )}
+                              {t.validado_procusto_veces > 0 && (
+                                <span style={{ marginLeft: '6px', backgroundColor: '#ede9fe', color: '#5b21b6', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
+                                  🎓 Procusto ×{t.validado_procusto_veces}
                                 </span>
                               )}
                             </div>
@@ -2070,7 +2180,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                           <div style={{ color: '#334155', marginTop: '4px' }}>
                             {t.pistas.map((p, idx) => (
                               <span key={idx} style={{ marginRight: '14px' }}>
-- <strong>#{p.numero_orden}</strong> ({p.salidas}×{p.ancho_mm}mm) → {p.planchas_tirada.toLocaleString('es-AR')} pl. (acum. {p.cumplimiento_acum_pct}%)
+                                - <strong>#{p.numero_orden}</strong> ({p.salidas}×{p.ancho_mm}mm) → {p.planchas_tirada.toLocaleString('es-AR')} pl. (acum. {p.cumplimiento_acum_pct}%)
                               </span>
                             ))}
                           </div>
@@ -2095,9 +2205,14 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <span style={{ backgroundColor: '#4c1d95', color: '#fff', padding: '3px 9px', borderRadius: '12px', fontSize: '0.78rem', fontWeight: 'bold' }}>Score IA: {prop.score_ia}/100</span>
+                            {prop.validado_procusto_veces > 0 && (
+                              <span style={{ backgroundColor: '#ede9fe', color: '#5b21b6', border: '1px solid #a78bfa', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                                🎓 Validado Procusto (×{prop.validado_procusto_veces})
+                              </span>
+                            )}
                             {prop.requiere_retroceso_corte && (
                               <span style={{ backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #f59e0b', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
-                                ✂️ 6 salidas · Requiere Retroceso de Corte
+                                ✂️ {prop.total_salidas} pl/corte (5 Slitter + Reproceso ×2)
                               </span>
                             )}
                             {prop.incluye_orden_pivote && (
@@ -2167,6 +2282,9 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   </div>
                   <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
                     <span style={{ fontSize: '0.82rem', color: '#475569', display: 'block' }}>Ancho Ocupado: <strong>{anchoOcupadoManual} / {bobinaManual} mm</strong></span>
+                    <span style={{ fontSize: '0.78rem', color: salidasSlitterManual > 5 ? '#dc2626' : '#0369a1', fontWeight: 'bold', display: 'block' }}>
+                      🔪 Slitter físico: {salidasSlitterManual} / 5 salidas · {planchasPorCorteManual} planchas/corte
+                    </span>
                     <span style={{ fontSize: '1.15rem', fontWeight: 'bold', color: colorTrim(trimManualPct) }}>
                       {trimManualMm < 0 ? `❌ EXCEDE ANCHO POR ${Math.abs(trimManualMm)} mm` : `Trim Resultante: ${trimManualMm} mm (${trimManualPct}%)`}
                     </span>
@@ -2246,16 +2364,45 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '1rem' }}>
                     {pistasManuales.map((pm, idx) => {
-                      const planchasTirada = Math.floor((metrosManuales * 1000) / (pm.orden.largo_mm || 1000)) * pm.salidas;
+                      const mult = pm.reproceso_x2 ? 2 : 1;
+                      const planchasEquiv = pm.salidas * mult;
+                      const anchoFila = (Number(pm.orden.ancho_mm) || 0) * planchasEquiv;
+                      const planchasTirada = Math.floor((metrosManuales * 1000) / (pm.orden.largo_mm || 1000)) * planchasEquiv;
                       return (
-                        <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#f8fafc' }}>
+                        <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '10px', border: pm.reproceso_x2 ? '2px solid #d97706' : '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: pm.reproceso_x2 ? '#fffbeb' : '#f8fafc' }}>
                           <div>
                             <strong>#{pm.orden.numero_orden}</strong> · {pm.orden.cliente} ({pm.orden.ancho_mm}×{pm.orden.largo_mm} mm · Clave {pm.orden.clave_material})
-                            <div style={{ fontSize: '0.78rem', color: '#0369a1', fontWeight: 'bold' }}>Produce {planchasTirada} planchas en {metrosManuales} mts</div>
+                            <div style={{ fontSize: '0.78rem', color: '#0369a1', fontWeight: 'bold' }}>
+                              Produce <strong>{planchasTirada.toLocaleString('es-AR')} planchas</strong> en {metrosManuales} mts
+                              {pm.reproceso_x2 && (
+                                <span style={{ marginLeft: '6px', color: '#b45309' }}>
+                                  (✂️ Corte Manual Reproceso ×2: {pm.salidas} tira{pm.salidas > 1 ? 's' : ''} doble{pm.salidas > 1 ? 's' : ''} de {pm.orden.ancho_mm * 2} mm)
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              onClick={() => toggleReprocesoManual(idx)}
+                              title="Marcar tira doble ancho para Corte Manual (se cuenta ×2 en planchas)"
+                              style={{
+                                padding: '4px 8px',
+                                borderRadius: '5px',
+                                border: pm.reproceso_x2 ? '2px solid #d97706' : '1px solid #94a3b8',
+                                backgroundColor: pm.reproceso_x2 ? '#fef3c7' : '#fff',
+                                color: pm.reproceso_x2 ? '#92400e' : '#475569',
+                                fontWeight: 'bold',
+                                fontSize: '0.75rem',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {pm.reproceso_x2 ? '✂️ Reproceso ×2 ACTIVO' : '✂️ Reproceso (×2)'}
+                            </button>
                             <button type="button" onClick={() => cambiarSalidasManual(idx, -1)} style={{ padding: '4px 9px', fontWeight: 'bold' }}>-</button>
-                            <strong>{pm.salidas} salida(s) = {pm.orden.ancho_mm * pm.salidas} mm</strong>
+                            <strong>
+                              {pm.salidas} sal.{pm.reproceso_x2 ? ` (×2 = ${planchasEquiv} pl.)` : ''} = {anchoFila} mm
+                            </strong>
                             <button type="button" onClick={() => cambiarSalidasManual(idx, 1)} style={{ padding: '4px 9px', fontWeight: 'bold' }}>+</button>
                             <button type="button" onClick={() => quitarPistaManual(idx)} style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 'bold', cursor: 'pointer', marginLeft: '6px' }}>✖</button>
                           </div>
@@ -2270,6 +2417,14 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                     type="button"
                     disabled={analisisStockManual.faltantes.length > 0 && !autorizarSinStock}
                     onClick={() => {
+                      if (salidasSlitterManual > 5) {
+                        const okSlitter = window.confirm(
+                          `⚠️ ATENCIÓN SLITTER: Esta combinación suma ${salidasSlitterManual} salidas físicas (máximo máquina: 5).\n\n` +
+                          `Para 6 o 7 planchas/corte, activá "✂️ Reproceso (×2)" en 1 o 2 tiras dobles.\n\n¿Querés enviarla igual así?`
+                        );
+                        if (!okSlitter) return;
+                      }
+
                       if (analisisStockManual.faltantes.length > 0) {
                         const resumenFalt = analisisStockManual.faltantes
                           .map(f => `• ${f.codigo}: faltan ${f.faltanKg.toLocaleString('es-AR')} kg`)
@@ -2279,6 +2434,8 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         );
                         if (!confirma) return;
                       }
+
+                      const pistasConsolidadas = consolidarPistasManualesParaEnvio();
 
                       aprobarTirada({
                         clave_material: pistasManuales[0].orden.clave_material,
@@ -2292,24 +2449,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         motivo_alternativa: analisisStockManual.faltantes.length > 0
                           ? `⚠️ PROGRAMADA SIN STOCK (EN TRÁNSITO) — ${motivoAlternativa || 'Verificar ingreso de papel'}`
                           : motivoAlternativa,
-                        pistas: pistasManuales.map(pm => {
-                          const planchasT = Math.floor((metrosManuales * 1000) / (pm.orden.largo_mm || 1000)) * pm.salidas;
-                          const req = Number(pm.orden.planchas_originales || pm.orden.planchas_necesarias || pm.orden.cantidad_pendiente || 0);
-                          return {
-                            numero_orden: pm.orden.numero_orden,
-                            cliente: pm.orden.cliente,
-                            producto_descripcion: pm.orden.producto_descripcion || '',
-                            codigo_producto: pm.orden.codigo_producto || '',
-                            trazados: pm.orden.trazados || '',
-                            ancho_mm: pm.orden.ancho_mm,
-                            largo_mm: pm.orden.largo_mm,
-                            salidas: pm.salidas,
-                            ancho_ocupado_mm: pm.orden.ancho_mm * pm.salidas,
-                            planchas_tirada: planchasT,
-                            planchas_necesarias: req,
-                            cumplimiento_pct: req > 0 ? Math.round((planchasT / req) * 100) : 0
-                          };
-                        })
+                        pistas: pistasConsolidadas
                       });
                       setAutorizarSinStock(false);
                     }}
@@ -2356,7 +2496,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           }}>
             <div style={{ padding: '14px 16px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <h4 style={{ margin: 0, color: '#0369a1' }}>🚚 Habilitar Papel Oficial en Tránsito ({bobinaManual} mm)</h4>
+                <h4 style={{ margin: 0, color: '#0369a1' }}>🚚 Habilitar Papel Oficial en Tránsito ({anchoModalTransito} mm)</h4>
                 <small style={{ color: '#64748b' }}>Elegí el código exacto del Catálogo Oficial para no duplicar nombres al cruzar con MACRO_BOBINAS.</small>
               </div>
               <button type="button" onClick={() => setModalTransitoAbierto(false)} style={{ background: 'none', border: 'none', fontSize: '1.2rem', cursor: 'pointer', color: '#64748b' }}>✖</button>
@@ -2409,7 +2549,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         onClick={() => habilitarPapelDesdeCatalogo(item)}
                         style={{ padding: '6px 12px', backgroundColor: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', whiteSpace: 'nowrap', fontSize: '0.78rem' }}
                       >
-                        + Habilitar ({bobinaManual} mm)
+                        + Habilitar ({anchoModalTransito} mm)
                       </button>
                     </div>
                   ))
@@ -2423,6 +2563,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         abierto={modalSyncAbierto}
         onCerrar={() => setModalSyncAbierto(false)}
         onSincronizacionCompleta={cargarContexto}
+      />
+
+      <ModalEntrenamientoIA
+        abierto={modalEntrenamientoAbierto}
+        onCerrar={() => setModalEntrenamientoAbierto(false)}
       />
 
     </div>

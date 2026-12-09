@@ -207,25 +207,48 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
           : `ONDA ${ondaEfectiva}`;
       const etiquetaConfig = `${prefijoOnda} · ${caras.length} PAPELES${esDualArch ? ' (DUAL ARCH)' : ''}`;
 
+      const totalPlanchasCorte = pistas.reduce((acc, x) => acc + (Number(x.salidas) || 1), 0);
+      let tirasDoblesPendientesPrint = Math.max(0, totalPlanchasCorte - 5);
+
       const filasPistas = pistas
         .map((p, pIdx) => {
           const salidas = Number(p.salidas) || 1;
           const cortes = p.largo_mm > 0 ? Math.floor((metros * 1000) / Number(p.largo_mm)) : 0;
+
+          let tirasDobles = Number(p.tiras_dobles_reproceso) || 0;
+          if (tirasDobles === 0 && p.reproceso_x2) {
+            tirasDobles = Math.max(1, Math.floor(salidas / 2));
+          } else if (tirasDobles === 0 && tirasDoblesPendientesPrint > 0 && salidas >= 2) {
+            tirasDobles = Math.min(tirasDoblesPendientesPrint, Math.floor(salidas / 2));
+            tirasDoblesPendientesPrint -= tirasDobles;
+          }
+
+          const esReproceso = tirasDobles > 0;
+          const simples = Math.max(0, salidas - tirasDobles * 2);
+          const anchoDoble = Number(p.ancho_mm || 0) * 2;
+          const detalleSlitter = simples > 0
+            ? `${simples}×${p.ancho_mm}mm + ${tirasDobles} doble de ${anchoDoble}mm`
+            : `${tirasDobles} tira${tirasDobles > 1 ? 's' : ''} doble${tirasDobles > 1 ? 's' : ''} de ${anchoDoble}mm`;
+
           const planchas = Number(p.planchas_tirada) || cortes * salidas;
           const trazRaw = String(p.trazados ?? '').trim();
           const trazTexto = trazRaw === '' ? '-' : trazRaw === '0' ? 'LISA (0)' : trazRaw.replace(/;\s*/g, ' - ');
+          const notaReproceso = esReproceso
+            ? `<br/><span style="font-size:9px;font-weight:bold;">✂️ REPROCESO ×2 (${detalleSlitter})</span>`
+            : '';
+
           return `
             <tr class="fila-pista">
               <td><strong>${pIdx === 0 ? idx + 1 : ''}</strong></td>
               <td><strong>${p.numero_orden || ''}</strong></td>
               <td>
                 <strong>${p.cliente || ''}</strong><br/>
-                <span class="sub">${p.producto_descripcion || ''}</span>
+                <span class="sub">${p.producto_descripcion || ''}</span>${notaReproceso}
               </td>
               <td class="num"><strong>${p.largo_mm || 0}</strong></td>
               <td class="num"><strong>${p.ancho_mm || 0}</strong></td>
               <td class="center"><strong>${trazTexto}</strong></td>
-              <td class="num"><strong>${cortes} x ${salidas}</strong></td>
+              <td class="num"><strong>${cortes} x ${salidas}${esReproceso ? ' (×2)' : ''}</strong></td>
               <td class="num">${planchas.toLocaleString('es-AR')}</td>
               <td class="num">${metros.toLocaleString('es-AR')}</td>
               <td class="num">${pIdx === 0 ? (prog.trim_mm || 0) : ''}</td>
