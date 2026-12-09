@@ -4,7 +4,7 @@ import { imprimirOrdenesCorrugado } from '../utils/imprimirOrdenCorrugado';
 import ModalSincronizadorLote from './ModalSincronizadorLote';
 import ModalEntrenamientoIA from './ModalEntrenamientoIA';
 
-export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
+export default function PantallaProgramadorCorrugadora({ onIrAStock }) {  
   const [anchos, setAnchos] = useState([]);
   const [claves, setClaves] = useState([]);
   const [pedidos, setPedidos] = useState([]);
@@ -168,46 +168,65 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     const gr = matchGr ? Number(matchGr[1]) : 0;
     const anchoObj = Number(anchoPreferidoMm) || 0;
 
-    let palabraTipo = '';
-    let excluirEncolado = false;
-    if (t.startsWith('B')) palabraTipo = 'BLANCO';
-    else if (t.startsWith('K')) palabraTipo = 'KRAFT';
-    else if (t.startsWith('TL')) palabraTipo = 'TEST';
-    else if (t.startsWith('OE')) palabraTipo = 'ENCOLAD';
-    else if (t.startsWith('SQ')) palabraTipo = 'SEMI';
-    else if (t.startsWith('O')) {
-      palabraTipo = 'ONDA';
-      excluirEncolado = true;
-    }
-
     const coincideTipo = (p) => {
-      const tp = String(p.tipo_papel || '').toUpperCase();
-      if (!palabraTipo || !tp.includes(palabraTipo)) return false;
-      if (excluirEncolado && tp.includes('ENCOLAD')) return false;
-      return true;
+      const cod = String(p.codigo || '').trim().toUpperCase();
+      const txt = `${cod} ${p.tipo_papel || ''} ${p.nombre || ''}`.toUpperCase();
+
+      if (t.startsWith('B')) {
+        return txt.includes('BLANCO') || /^B\d/.test(cod);
+      }
+      if (t.startsWith('K')) {
+        return txt.includes('KRAFT') || /^K\d/.test(cod);
+      }
+      if (t.startsWith('TL')) {
+        const esBlancoOKraft = txt.includes('BLANCO') || txt.includes('KRAFT') || /^(B|K)\d/.test(cod);
+        if (esBlancoOKraft) return false;
+        return txt.includes('TEST') || txt.includes('T.LINER') || txt.includes('TLINER') || txt.includes('LINER') || /^T\d/.test(cod);
+      }
+      if (t.startsWith('OE')) {
+        return txt.includes('ENCOL') || /^OE\d/.test(cod);
+      }
+      if (t.startsWith('SQ')) {
+        return txt.includes('SEMI') || /^S(Q)?\d/.test(cod);
+      }
+      if (t.startsWith('O')) {
+        const esEncOSemi = txt.includes('ENCOL') || txt.includes('SEMI') || /^OE/.test(cod);
+        if (esEncOSemi) return false;
+        return txt.includes('ONDA') || txt.includes('MEDIUM') || txt.includes('FLUT') || /^O(C|N)?\d/.test(cod);
+      }
+      return false;
     };
 
-    const ordenarCandidatos = (lista, conCercaniaGr = false) =>
+    const tieneStockEnAncho = (p) => {
+      if (Number(p.stock_kg) <= 0) return false;
+      const ap = Number(p.ancho_mm) || 0;
+      if (anchoObj > 0) return ap === anchoObj;
+      return anchosActivos.includes(ap);
+    };
+
+    const ordenar = (lista) =>
       [...lista].sort((a, b) => {
-        const aAnchoOk = anchoObj > 0 && Number(a.ancho_mm) === anchoObj && Number(a.stock_kg) > 0 ? 0 : 1;
-        const bAnchoOk = anchoObj > 0 && Number(b.ancho_mm) === anchoObj && Number(b.stock_kg) > 0 ? 0 : 1;
-        if (aAnchoOk !== bAnchoOk) return aAnchoOk - bAnchoOk;
-        if (conCercaniaGr) {
-          const difGr = Math.abs(Number(a.gramaje) - gr) - Math.abs(Number(b.gramaje) - gr);
-          if (difGr !== 0) return difGr;
-        }
+        const difA = gr > 0 ? Math.abs(Number(a.gramaje) - gr) : 0;
+        const difB = gr > 0 ? Math.abs(Number(b.gramaje) - gr) : 0;
+        if (difA !== difB) return difA - difB;
         return Number(b.stock_kg || 0) - Number(a.stock_kg || 0);
       });
 
-    // 1. Coincidencia exacta de tipo + gramaje
-    const exactos = ordenarCandidatos(
-      papelesStock.filter(p => coincideTipo(p) && (gr === 0 || Number(p.gramaje) === gr))
-    );
-    if (exactos.length > 0) return exactos[0].codigo;
+    const delTipo = papelesStock.filter(coincideTipo);
 
-    // 2. Mismo tipo con gramaje más cercano
-    const mismoTipo = ordenarCandidatos(papelesStock.filter(coincideTipo), true);
-    if (mismoTipo.length > 0) return mismoTipo[0].codigo;
+    // 1. Prioridad máxima: con stock en el ancho elegido y gramaje exacto (o ±5g)
+    const enAnchoExacto = ordenar(delTipo.filter(p => tieneStockEnAncho(p) && (gr === 0 || Number(p.gramaje) === gr)));
+    if (enAnchoExacto.length > 0) return enAnchoExacto[0].codigo;
+
+    const enAnchoCercano = ordenar(delTipo.filter(p => tieneStockEnAncho(p) && gr > 0 && Math.abs(Number(p.gramaje) - gr) <= 5));
+    if (enAnchoCercano.length > 0) return enAnchoCercano[0].codigo;
+
+    // 2. Fallback: cualquier ancho con gramaje exacto o más cercano
+    const globalExacto = ordenar(delTipo.filter(p => gr === 0 || Number(p.gramaje) === gr));
+    if (globalExacto.length > 0) return globalExacto[0].codigo;
+
+    const globalCercano = ordenar(delTipo);
+    if (globalCercano.length > 0) return globalCercano[0].codigo;
 
     // 3. Respaldo en Catálogo Oficial
     const enCat = catalogoPapeles.find(p => coincideTipo(p) && (gr === 0 || Number(p.gramaje) === gr));
@@ -216,9 +235,18 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
   const evaluarDisponibilidadFormulaReceta = (f, anchoMm) => {
     const tokens = [f.liner_ext, f.onda_1, f.entretapa, f.onda_2, f.onda_refuerzo, f.liner_int].filter(Boolean);
-    if (tokens.length === 0) return { completa: false, faltan: 0 };
+    if (tokens.length === 0) return { completa: false, faltan: 0, faltantesTokens: [], sinStockAncho: false };
     const anchoNum = Number(anchoMm) || 0;
-    let faltan = 0;
+
+    // Verificar primero si existen bobinas con stock en ese ancho específico
+    if (anchoNum > 0) {
+      const hayAlgoEnAncho = papelesStock.some(p => Number(p.ancho_mm) === anchoNum && Number(p.stock_kg) > 0);
+      if (!hayAlgoEnAncho) {
+        return { completa: false, faltan: tokens.length, faltantesTokens: tokens, sinStockAncho: true };
+      }
+    }
+
+    const faltantesTokens = [];
     for (const tok of tokens) {
       const cod = buscarBobinaEnStockPorToken(tok, anchoNum);
       const tieneStock = cod && papelesStock.some((p) => {
@@ -227,9 +255,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         if (anchoNum > 0) return ap === anchoNum;
         return anchosActivos.includes(ap);
       });
-      if (!tieneStock) faltan++;
+      if (!tieneStock && !faltantesTokens.includes(tok)) {
+        faltantesTokens.push(tok);
+      }
     }
-    return { completa: faltan === 0, faltan };
+    return { completa: faltantesTokens.length === 0, faltan: faltantesTokens.length, faltantesTokens, sinStockAncho: false };
   };
 
   // Busca una bobina real del stock a partir de código oficial o texto de CLAVES.csv
@@ -1921,10 +1951,15 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                             f.liner_int
                           ].filter(Boolean).join(' / ');
                           const disp = evaluarDisponibilidadFormulaReceta(f, anchoReferencia);
+                          const textoDisp = disp.completa
+                            ? `Stock OK ${anchoReferencia > 0 ? `${anchoReferencia}mm` : 'activos'}`
+                            : disp.sinStockAncho
+                              ? `Sin bobinas en ${anchoReferencia}mm`
+                              : `Falta: ${disp.faltantesTokens.join(', ')}`;
                           return (
                             <option key={f.id} value={f.id}>
                               {disp.completa ? '✅' : '⚠️'} {f.formula_tipo === 'ORIGINAL' ? '⭐ ORIGINAL' : `🔄 ALT #${idx}`}
-                              {f.es_dual_arch ? ' [DUAL ARCH]' : ''}: {txt} ({disp.completa ? `Stock OK ${anchoReferencia > 0 ? `${anchoReferencia}mm` : 'activos'}` : `Falta ${disp.faltan} papel(es)`})
+                              {f.es_dual_arch ? ' [DUAL ARCH]' : ''}: {txt} ({textoDisp})
                             </option>
                           );
                         })}
