@@ -1176,6 +1176,15 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       return;
     }
 
+    // Pedidos NO tildados de la misma clave(s) para que la IA sugiera adelantos de Sem. +2 / Sem. +3 solo si hace falta
+    const candidatasFuturas = pedidosFiltradosClave
+      .filter(o => !ordenesSeleccionadasIA.includes(Number(o.numero_orden)))
+      .map(o => ({
+        ...o,
+        planchas_necesarias: Number(o.cantidad_pendiente) || Number(o.planchas_necesarias) || 0,
+        cantidad_cajas: Number(o.cantidad_pendiente) || Number(o.planchas_originales) || 0
+      }));
+
     setCalculandoPlan(true);
     setModoVista('IA');
     try {
@@ -1186,6 +1195,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ordenes: elegidas,
+          ordenes_futuras: candidatasFuturas,
           bobinas: bobinasEnvio,
           trim_maximo_pct: Number(trimMaxPct) || 5.5,
           gramaje_m2: gramajeEst
@@ -2123,10 +2133,16 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                       {planCompleto.resumen_pedidos.map(r => (
                         <span key={r.numero_orden} style={{
                           fontSize: '0.76rem', fontWeight: 'bold', padding: '3px 8px', borderRadius: '12px',
-                          backgroundColor: r.cumplimiento_pct <= r.tope_pct ? '#dcfce7' : '#fef3c7',
-                          color: r.cumplimiento_pct <= r.tope_pct ? '#15803d' : '#b45309'
+                          backgroundColor: r.es_adelanto
+                            ? (r.nivel_horizonte === 2 ? '#e0e7ff' : '#fae8ff')
+                            : (r.cumplimiento_pct <= r.tope_pct ? '#dcfce7' : '#fef3c7'),
+                          color: r.es_adelanto
+                            ? (r.nivel_horizonte === 2 ? '#3730a3' : '#86198f')
+                            : (r.cumplimiento_pct <= r.tope_pct ? '#15803d' : '#b45309')
                         }}>
-                          #{r.numero_orden}: {r.cumplimiento_pct}% (tope {r.tope_pct}%)
+                          {r.es_adelanto ? (r.nivel_horizonte === 2 ? '📅 Sem.+2 ' : '🗓️ Sem.+3 ') : ''}
+                          #{r.numero_orden}: {r.cumplimiento_pct}%
+                          {r.es_adelanto ? (r.fecha_entrega ? ` (Entr. ${r.fecha_entrega})` : ' (Parcial)') : ` (tope ${r.tope_pct}%)`}
                         </span>
                       ))}
                     </div>
@@ -2137,8 +2153,8 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         <div
                           key={t.tramo}
                           style={{
-                            backgroundColor: yaAprobado ? '#f0fdf4' : '#fff',
-                            border: yaAprobado ? '1px solid #86efac' : '1px solid #ddd6fe',
+                            backgroundColor: yaAprobado ? '#f0fdf4' : t.nivel_adelanto > 0 ? '#f8faff' : '#fff',
+                            border: yaAprobado ? '1px solid #86efac' : t.nivel_adelanto > 0 ? '2px solid #6366f1' : '1px solid #ddd6fe',
                             borderRadius: '8px',
                             padding: '8px 12px',
                             marginBottom: '6px',
@@ -2148,8 +2164,23 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                             <div>
                               <strong>Tramo {t.tramo}:</strong> Bobina <strong>{t.ancho_bobina_mm} mm</strong> · Trim <strong>{t.trim_mm} mm ({t.trim_porcentaje}%)</strong> · <strong>{t.metros_lineales.toLocaleString('es-AR')} mts</strong>
+                              {t.nivel_adelanto === 2 && (
+                                <span style={{ marginLeft: '6px', backgroundColor: '#e0e7ff', color: '#3730a3', border: '1px solid #818cf8', padding: '2px 7px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
+                                  📅 Adelanto Sem. +2 {t.fecha_adelanto ? `(Entr. ${t.fecha_adelanto})` : ''}
+                                </span>
+                              )}
+                              {t.nivel_adelanto === 3 && (
+                                <span style={{ marginLeft: '6px', backgroundColor: '#fae8ff', color: '#86198f', border: '1px solid #d946ef', padding: '2px 7px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
+                                  🗓️ Adelanto Sem. +3 {t.fecha_adelanto ? `(Entr. ${t.fecha_adelanto})` : ''}
+                                </span>
+                              )}
+                              {t.rescata_huerfana && !t.nivel_adelanto && (
+                                <span style={{ marginLeft: '6px', backgroundColor: '#ccfbf1', color: '#0f766e', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
+                                  🛟 Rescate Huérfana
+                                </span>
+                              )}
                               {t.fusiona_cierre && (
-                                <span style={{ marginLeft: '8px', backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
+                                <span style={{ marginLeft: '6px', backgroundColor: '#dbeafe', color: '#1d4ed8', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
                                   🎯 Cierre Fusionado
                                 </span>
                               )}
@@ -2166,6 +2197,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                               {t.validado_procusto_veces > 0 && (
                                 <span style={{ marginLeft: '6px', backgroundColor: '#ede9fe', color: '#5b21b6', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
                                   🎓 Procusto ×{t.validado_procusto_veces}
+                                </span>
+                              )}
+                              {t.sugerir_esquinero && (
+                                <span style={{ marginLeft: '6px', backgroundColor: '#fee2e2', color: '#991b1b', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
+                                  🧩 Trim alto: considerar Esquinero
                                 </span>
                               )}
                             </div>
@@ -2214,8 +2250,13 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
                           <div style={{ color: '#334155', marginTop: '4px' }}>
                             {t.pistas.map((p, idx) => (
-                              <span key={idx} style={{ marginRight: '14px' }}>
+                              <span key={idx} style={{ marginRight: '14px', color: p.es_adelanto ? '#3730a3' : '#334155' }}>
                                 - <strong>#{p.numero_orden}</strong> ({p.salidas}×{p.ancho_mm}mm) → {p.planchas_tirada.toLocaleString('es-AR')} pl. (acum. {p.cumplimiento_acum_pct}%)
+                                {p.es_adelanto && (
+                                  <strong style={{ marginLeft: '4px', fontSize: '0.76rem' }}>
+                                    [Adelanto Sem.+{p.nivel_horizonte} · queda saldo p/su semana]
+                                  </strong>
+                                )}
                               </span>
                             ))}
                           </div>
