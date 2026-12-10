@@ -291,7 +291,7 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
         <div class="hoja">
           <div class="top-bar">
             <div class="titulo-centro">
-              <div class="t1">ORDEN DE CORRUGADO — WET END &amp; CORTE</div>
+              <div class="t1">ORDEN DE CORRUGADO — DIMENSIONADO &amp; CORTE</div>
               <div class="t2">COMBINACIONES PROGRAMADAS</div>
             </div>
             <div class="meta-der">
