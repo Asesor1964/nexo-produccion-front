@@ -1222,6 +1222,27 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     return '#dc2626';
   };
 
+  const formatearFechaCorta = (fechaRaw) => {
+    if (!fechaRaw) return '';
+    const txt = String(fechaRaw).trim();
+    const mISO = txt.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (mISO) return `${mISO[3]}/${mISO[2]}/${mISO[1]}`;
+    const mDMY = txt.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+    if (mDMY) {
+      const d = mDMY[1].padStart(2, '0');
+      const m = mDMY[2].padStart(2, '0');
+      const a = mDMY[3].length === 2 ? `20${mDMY[3]}` : mDMY[3];
+      return `${d}/${m}/${a}`;
+    }
+    return txt;
+  };
+
+  const etiquetaHorizonte = (nivel) => {
+    if (nivel === 1) return { texto: '🔥 Esta Sem.', bg: '#ffedd5', color: '#9a3412', border: '#fb923c' };
+    if (nivel === 2) return { texto: '📅 Sem. Próx.', bg: '#e0e7ff', color: '#3730a3', border: '#818cf8' };
+    return { texto: '🗓️ 3ra Sem.', bg: '#fae8ff', color: '#86198f', border: '#d946ef' };
+  };
+
   const anchoModalTransito = anchoReferencia || bobinaManual;
 
   return (
@@ -2130,31 +2151,39 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                     </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
-                      {planCompleto.resumen_pedidos.map(r => (
-                        <span key={r.numero_orden} style={{
-                          fontSize: '0.76rem', fontWeight: 'bold', padding: '3px 8px', borderRadius: '12px',
-                          backgroundColor: r.es_adelanto
-                            ? (r.nivel_horizonte === 2 ? '#e0e7ff' : '#fae8ff')
-                            : (r.cumplimiento_pct <= r.tope_pct ? '#dcfce7' : '#fef3c7'),
-                          color: r.es_adelanto
-                            ? (r.nivel_horizonte === 2 ? '#3730a3' : '#86198f')
-                            : (r.cumplimiento_pct <= r.tope_pct ? '#15803d' : '#b45309')
-                        }}>
-                          {r.es_adelanto ? (r.nivel_horizonte === 2 ? '📅 Sem.+2 ' : '🗓️ Sem.+3 ') : ''}
-                          #{r.numero_orden}: {r.cumplimiento_pct}%
-                          {r.es_adelanto ? (r.fecha_entrega ? ` (Entr. ${r.fecha_entrega})` : ' (Parcial)') : ` (tope ${r.tope_pct}%)`}
-                        </span>
-                      ))}
+                      {planCompleto.resumen_pedidos.map(r => {
+                        const hor = r.es_adelanto ? etiquetaHorizonte(r.nivel_horizonte) : null;
+                        const fechaFmt = formatearFechaCorta(r.fecha_entrega);
+                        return (
+                          <span key={r.numero_orden} style={{
+                            fontSize: '0.76rem', fontWeight: 'bold', padding: '3px 8px', borderRadius: '12px',
+                            backgroundColor: hor
+                              ? hor.bg
+                              : (r.cumplimiento_pct <= r.tope_pct ? '#dcfce7' : '#fef3c7'),
+                            color: hor
+                              ? hor.color
+                              : (r.cumplimiento_pct <= r.tope_pct ? '#15803d' : '#b45309')
+                          }}>
+                            {hor ? `${hor.texto} ` : ''}
+                            #{r.numero_orden}: {r.cumplimiento_pct}%
+                            {r.es_adelanto
+                              ? (fechaFmt ? ` (Entr. ${fechaFmt})` : ' (Adelanto)')
+                              : ` (tope ${r.tope_pct}%)`}
+                          </span>
+                        );
+                      })}
                     </div>
 
                     {planCompleto.tramos.map(t => {
                       const yaAprobado = tramosPlanAprobados.includes(t.tramo);
+                      const horTramo = t.nivel_adelanto > 0 ? etiquetaHorizonte(t.nivel_adelanto) : null;
+                      const fechaTramo = formatearFechaCorta(t.fecha_adelanto);
                       return (
                         <div
                           key={t.tramo}
                           style={{
-                            backgroundColor: yaAprobado ? '#f0fdf4' : t.nivel_adelanto > 0 ? '#f8faff' : '#fff',
-                            border: yaAprobado ? '1px solid #86efac' : t.nivel_adelanto > 0 ? '2px solid #6366f1' : '1px solid #ddd6fe',
+                            backgroundColor: yaAprobado ? '#f0fdf4' : horTramo ? '#f8faff' : '#fff',
+                            border: yaAprobado ? '1px solid #86efac' : horTramo ? `2px solid ${horTramo.border}` : '1px solid #ddd6fe',
                             borderRadius: '8px',
                             padding: '8px 12px',
                             marginBottom: '6px',
@@ -2164,14 +2193,13 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                             <div>
                               <strong>Tramo {t.tramo}:</strong> Bobina <strong>{t.ancho_bobina_mm} mm</strong> · Trim <strong>{t.trim_mm} mm ({t.trim_porcentaje}%)</strong> · <strong>{t.metros_lineales.toLocaleString('es-AR')} mts</strong>
-                              {t.nivel_adelanto === 2 && (
-                                <span style={{ marginLeft: '6px', backgroundColor: '#e0e7ff', color: '#3730a3', border: '1px solid #818cf8', padding: '2px 7px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
-                                  📅 Adelanto Sem. +2 {t.fecha_adelanto ? `(Entr. ${t.fecha_adelanto})` : ''}
-                                </span>
-                              )}
-                              {t.nivel_adelanto === 3 && (
-                                <span style={{ marginLeft: '6px', backgroundColor: '#fae8ff', color: '#86198f', border: '1px solid #d946ef', padding: '2px 7px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
-                                  🗓️ Adelanto Sem. +3 {t.fecha_adelanto ? `(Entr. ${t.fecha_adelanto})` : ''}
+                              {horTramo && (
+                                <span style={{
+                                  marginLeft: '6px', backgroundColor: horTramo.bg, color: horTramo.color,
+                                  border: `1px solid ${horTramo.border}`, padding: '2px 7px', borderRadius: '8px',
+                                  fontSize: '0.73rem', fontWeight: 'bold'
+                                }}>
+                                  {horTramo.texto}{fechaTramo ? ` (Entr. ${fechaTramo})` : ''}
                                 </span>
                               )}
                               {t.rescata_huerfana && !t.nivel_adelanto && (
@@ -2249,16 +2277,20 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                           </div>
 
                           <div style={{ color: '#334155', marginTop: '4px' }}>
-                            {t.pistas.map((p, idx) => (
-                              <span key={idx} style={{ marginRight: '14px', color: p.es_adelanto ? '#3730a3' : '#334155' }}>
-                                - <strong>#{p.numero_orden}</strong> ({p.salidas}×{p.ancho_mm}mm) → {p.planchas_tirada.toLocaleString('es-AR')} pl. (acum. {p.cumplimiento_acum_pct}%)
-                                {p.es_adelanto && (
-                                  <strong style={{ marginLeft: '4px', fontSize: '0.76rem' }}>
-                                    [Adelanto Sem.+{p.nivel_horizonte} · queda saldo p/su semana]
-                                  </strong>
-                                )}
-                              </span>
-                            ))}
+                            {t.pistas.map((p, idx) => {
+                              const horP = p.es_adelanto ? etiquetaHorizonte(p.nivel_horizonte) : null;
+                              const cerrado = Number(p.cumplimiento_acum_pct) >= 100;
+                              return (
+                                <span key={idx} style={{ marginRight: '14px', color: horP ? horP.color : '#334155' }}>
+                                  - <strong>#{p.numero_orden}</strong> ({p.salidas}×{p.ancho_mm}mm) → {p.planchas_tirada.toLocaleString('es-AR')} pl. (acum. {p.cumplimiento_acum_pct}%)
+                                  {p.es_adelanto && (
+                                    <strong style={{ marginLeft: '4px', fontSize: '0.76rem' }}>
+                                      {cerrado ? `[Cerrado ${p.cumplimiento_acum_pct}%]` : `[Parcial · queda saldo p/su semana]`}
+                                    </strong>
+                                  )}
+                                </span>
+                              );
+                            })}
                           </div>
                         </div>
                       );
