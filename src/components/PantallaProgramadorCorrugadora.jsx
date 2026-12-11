@@ -4,7 +4,7 @@ import { imprimirOrdenesCorrugado } from '../utils/imprimirOrdenCorrugado';
 import ModalSincronizadorLote from './ModalSincronizadorLote';
 import ModalEntrenamientoIA from './ModalEntrenamientoIA';
 
-export default function PantallaProgramadorCorrugadora({ onIrAStock }) {  
+export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [anchos, setAnchos] = useState([]);
   const [claves, setClaves] = useState([]);
   const [pedidos, setPedidos] = useState([]);
@@ -570,13 +570,21 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     } catch (e) {}
   };
 
-  // 🧠 EJECUTAR MOTOR DE OPTIMIZACIÓN IA
-  // 🧠 EJECUTAR MOTOR DE OPTIMIZACIÓN IA
-  const ejecutarCerebroIA = async (ordenForzadaOverride = undefined, claveOverride = undefined) => {
-    const ordenObjetivo = ordenForzadaOverride !== undefined ? ordenForzadaOverride : forzarOrdenId;
-    const claveObj = claveOverride !== undefined ? claveOverride : claveSeleccionada;
-    const extrasObj = claveOverride !== undefined ? [] : clavesCompatiblesExtra;
-    const seleccionObj = claveOverride !== undefined ? [] : ordenesSeleccionadasIA;
+  // 🧠 EJECUTAR MOTOR DE OPTIMIZACIÓN IA (blindado contra eventos de clic)
+  const ejecutarCerebroIA = async (ordenForzadaOverride, claveOverride, seleccionOverride) => {
+    const esOrdenExplicita =
+      typeof ordenForzadaOverride === 'string' ||
+      typeof ordenForzadaOverride === 'number' ||
+      ordenForzadaOverride === null;
+
+    const ordenObjetivo = esOrdenExplicita ? ordenForzadaOverride : forzarOrdenId;
+    const claveObj = typeof claveOverride === 'string' ? claveOverride : claveSeleccionada;
+    const extrasObj = typeof claveOverride === 'string' ? [] : clavesCompatiblesExtra;
+    const seleccionObj = Array.isArray(seleccionOverride)
+      ? seleccionOverride
+      : typeof claveOverride === 'string'
+        ? []
+        : ordenesSeleccionadasIA;
 
     setCalculandoIA(true);
     setModoVista('IA');
@@ -628,12 +636,16 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       setOrdenesSeleccionadasIA([]);
       setPlanCompleto(null);
       setTramosPlanAprobados([]);
-      if (calcularAhora) ejecutarCerebroIA(numStr, ord.clave_material);
+      if (calcularAhora) ejecutarCerebroIA(numStr, ord.clave_material, []);
     } else {
-      if (ordenesSeleccionadasIA.length > 0 && !ordenesSeleccionadasIA.includes(num)) {
-        setOrdenesSeleccionadasIA(prev => [num, ...prev]);
+      const nuevaSel =
+        ordenesSeleccionadasIA.length > 0 && !ordenesSeleccionadasIA.includes(num)
+          ? [num, ...ordenesSeleccionadasIA]
+          : ordenesSeleccionadasIA;
+      if (nuevaSel !== ordenesSeleccionadasIA) {
+        setOrdenesSeleccionadasIA(nuevaSel);
       }
-      if (calcularAhora) ejecutarCerebroIA(numStr);
+      if (calcularAhora) ejecutarCerebroIA(numStr, undefined, nuevaSel);
     }
   };
 
@@ -1285,8 +1297,6 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     }
   };
 
-    
-
   const colorTrim = (pct) => {
     if (pct < 0) return '#dc2626';
     if (pct <= 2.5) return '#059669';
@@ -1319,7 +1329,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
   return (
     <div style={{ padding: '1.2rem 1.5rem', maxWidth: '1480px', margin: '0 auto', fontFamily: 'sans-serif', boxSizing: 'border-box' }}>
-      
+
       {/* CABECERA DEDICADA CORRUGADORA */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.2rem', borderBottom: '3px solid #7c3aed', paddingBottom: '10px', flexWrap: 'wrap', gap: '1rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -1869,7 +1879,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
       {/* GRILLA PRINCIPAL DE TRABAJO (2 COLUMNAS: PEDIDOS POR CLAVE | MOTOR IA & MESA MANUAL) */}
       {(modoVista === 'IA' || modoVista === 'MANUAL') && (
         <div style={{ display: 'grid', gridTemplateColumns: '430px 1fr', gap: '1.4rem', alignItems: 'start' }}>
-          
+
           {/* COLUMNA IZQUIERDA: PEDIDOS PENDIENTES AGRUPADOS POR CLAVE (SOLO "T") */}
           <div style={{ backgroundColor: '#fff', padding: '1.2rem', borderRadius: '10px', boxShadow: '0 4px 10px rgba(0,0,0,0.06)', borderTop: '5px solid #7c3aed' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
@@ -1889,7 +1899,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                 </button>
               </div>
             )}
-            
+
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
               {clavesVisibles.map(c => {
                 const count = pedidos.filter(p => p.clave_material === c.clave).length;
@@ -1944,76 +1954,73 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
             </div>
 
             {/* 🔍 LLAMADO RÁPIDO POR # DE PEDIDO Y PRIORIDAD */}
-         <form
-           onSubmit={(e) => {
-             e.preventDefault();
-             const objetivo = pedidosMostradosClave[0] || coincidenciasOtraClave[0];
-             if (objetivo) fijarOrdenPrioritaria(objetivo, true);
-           }}
-           style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}
-         >
-           <input
-             type="text"
-             placeholder="🔍 Llamar por # Pedido o Cliente (Enter = ⭐ Prioridad)..."
-             value={busquedaPedido}
-             onChange={(e) => setBusquedaPedido(e.target.value)}
-             style={{
-               flex: 1, padding: '7px 9px', borderRadius: '6px',
-               border: '2px solid #7c3aed', fontSize: '0.8rem', fontWeight: 'bold'
-             }}
-           />
-           {busquedaPedido && (
-             <button
-               type="button"
-               onClick={() => setBusquedaPedido('')}
-               style={{ padding: '0 8px', backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}
-             >
-               ✖
-             </button>
-           )}
-         </form>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const objetivo = pedidosMostradosClave[0] || coincidenciasOtraClave[0];
+                if (objetivo) fijarOrdenPrioritaria(objetivo, true);
+              }}
+              style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}
+            >
+              <input
+                type="text"
+                placeholder="🔍 Llamar por # Pedido o Cliente (Enter = ⭐ Prioridad)..."
+                value={busquedaPedido}
+                onChange={(e) => setBusquedaPedido(e.target.value)}
+                style={{
+                  flex: 1, padding: '7px 9px', borderRadius: '6px',
+                  border: '2px solid #7c3aed', fontSize: '0.8rem', fontWeight: 'bold'
+                }}
+              />
+              {busquedaPedido && (
+                <button
+                  type="button"
+                  onClick={() => setBusquedaPedido('')}
+                  style={{ padding: '0 8px', backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}
+                >
+                  ✖
+                </button>
+              )}
+            </form>
 
-         {forzarOrdenId && (
-           <div style={{
-             display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-             backgroundColor: '#fef3c7', border: '2px solid #d97706', color: '#92400e',
-             padding: '6px 9px', borderRadius: '6px', marginBottom: '8px', fontSize: '0.78rem', fontWeight: 'bold'
-           }}>
-             <span>⭐ PRIORIDAD ACTIVA: Orden #{forzarOrdenId} (manda en IA y Tramo 1)</span>
-             <button
-               type="button"
-               onClick={() => setForzarOrdenId('')}
-               style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 'bold', cursor: 'pointer' }}
-             >
-               ✖ Quitar
-             </button>
-           </div>
-         )}
+            {forzarOrdenId && (
+              <div style={{
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                backgroundColor: '#fef3c7', border: '2px solid #d97706', color: '#92400e',
+                padding: '6px 9px', borderRadius: '6px', marginBottom: '8px', fontSize: '0.78rem', fontWeight: 'bold'
+              }}>
+                <span>⭐ PRIORIDAD ACTIVA: Orden #{forzarOrdenId} (manda en IA y Tramo 1)</span>
+                <button
+                  type="button"
+                  onClick={() => setForzarOrdenId('')}
+                  style={{ background: 'none', border: 'none', color: '#dc2626', fontWeight: 'bold', cursor: 'pointer' }}
+                >
+                  ✖ Quitar
+                </button>
+              </div>
+            )}
 
-         {coincidenciasOtraClave.length > 0 && (
-           <div style={{ backgroundColor: '#eff6ff', border: '1px solid #3b82f6', borderRadius: '6px', padding: '7px 9px', marginBottom: '8px', fontSize: '0.77rem' }}>
-             <strong style={{ color: '#1d4ed8', display: 'block', marginBottom: '4px' }}>
-               ↗ Encontrado en otra clave:
-             </strong>
-             {coincidenciasOtraClave.map(c => (
-               <button
-                 key={c.numero_orden}
-                 type="button"
-                 onClick={() => fijarOrdenPrioritaria(c, true)}
-                 style={{
-                   width: '100%', textAlign: 'left', marginBottom: '4px', padding: '5px 7px',
-                   backgroundColor: '#fff', border: '1px solid #93c5fd', borderRadius: '5px',
-                   cursor: 'pointer', fontWeight: 'bold', color: '#1e3a8a', fontSize: '0.76rem'
-                 }}
-               >
-                 ⭐ #{c.numero_orden} · {c.clave_material} ({c.cliente}) → Ir y Combinar
-               </button>
-             ))}
-           </div>
-         )}
-
-
-
+            {coincidenciasOtraClave.length > 0 && (
+              <div style={{ backgroundColor: '#eff6ff', border: '1px solid #3b82f6', borderRadius: '6px', padding: '7px 9px', marginBottom: '8px', fontSize: '0.77rem' }}>
+                <strong style={{ color: '#1d4ed8', display: 'block', marginBottom: '4px' }}>
+                  ↗ Encontrado en otra clave:
+                </strong>
+                {coincidenciasOtraClave.map(c => (
+                  <button
+                    key={c.numero_orden}
+                    type="button"
+                    onClick={() => fijarOrdenPrioritaria(c, true)}
+                    style={{
+                      width: '100%', textAlign: 'left', marginBottom: '4px', padding: '5px 7px',
+                      backgroundColor: '#fff', border: '1px solid #93c5fd', borderRadius: '5px',
+                      cursor: 'pointer', fontWeight: 'bold', color: '#1e3a8a', fontSize: '0.76rem'
+                    }}
+                  >
+                    ⭐ #{c.numero_orden} · {c.clave_material} ({c.cliente}) → Ir y Combinar
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div style={{ maxHeight: '560px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {cargando ? (
@@ -2036,15 +2043,17 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                       style={{
                         padding: '10px',
                         borderRadius: '6px',
-                        border: estaElegida ? '2px solid #7c3aed' : esParcial ? '2px solid #f59e0b' : '1px solid #e2e8f0',
-                        backgroundColor: estaElegida ? '#f5f3ff' : esParcial ? '#fffbeb' : '#fff',
+                        border: esPrioritaria ? '2px solid #d97706' : estaElegida ? '2px solid #7c3aed' : esParcial ? '2px solid #f59e0b' : '1px solid #e2e8f0',
+                        backgroundColor: esPrioritaria ? '#fefce8' : estaElegida ? '#f5f3ff' : esParcial ? '#fffbeb' : '#fff',
                         fontSize: '0.82rem'
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
                           <input type="checkbox" checked={estaElegida} onChange={() => toggleSeleccionOrdenIA(ord.numero_orden)} />
-                          <strong style={{ color: '#1e40af', fontSize: '0.92rem' }}>#{ord.numero_orden} · {ord.clave_material}</strong>
+                          <strong style={{ color: esPrioritaria ? '#92400e' : '#1e40af', fontSize: '0.92rem' }}>
+                            {esPrioritaria ? '⭐ ' : ''}#{ord.numero_orden} · {ord.clave_material}
+                          </strong>
                         </label>
                         <span style={{ backgroundColor: '#fef3c7', color: '#92400e', padding: '2px 7px', borderRadius: '4px', fontWeight: 'bold', fontSize: '0.75rem' }}>
                           {ord.ancho_mm} × {ord.largo_mm} mm
@@ -2066,17 +2075,17 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         </span>
                         <div style={{ display: 'flex', gap: '4px' }}>
                           <button
-                       type="button"
-                       onClick={() => fijarOrdenPrioritaria(ord, true)}
-                       style={{
-                         padding: '3px 7px',
-                         backgroundColor: esPrioritaria ? '#d97706' : '#7c3aed',
-                         color: '#fff', border: 'none', borderRadius: '4px',
-                         fontSize: '0.72rem', fontWeight: 'bold', cursor: 'pointer'
-                       }}
-                     >
-                       {esPrioritaria ? '⭐ Prioridad' : '⭐ Combinar'}
-                     </button>
+                            type="button"
+                            onClick={() => fijarOrdenPrioritaria(ord, true)}
+                            style={{
+                              padding: '3px 7px',
+                              backgroundColor: esPrioritaria ? '#d97706' : '#7c3aed',
+                              color: '#fff', border: 'none', borderRadius: '4px',
+                              fontSize: '0.72rem', fontWeight: 'bold', cursor: 'pointer'
+                            }}
+                          >
+                            {esPrioritaria ? '⭐ Prioridad' : '⭐ Combinar'}
+                          </button>
                           <button type="button" onClick={() => agregarOrdenAMesaManual(ord)} style={{ padding: '3px 7px', backgroundColor: '#0284c7', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 'bold', cursor: 'pointer' }}>
                             + Mesa
                           </button>
@@ -2099,7 +2108,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
 
           {/* COLUMNA DERECHA: CEREBRO IA / MESA MANUAL + SUSTITUCIÓN DE PAPEL */}
           <div style={{ backgroundColor: '#fff', padding: '1.4rem', borderRadius: '10px', boxShadow: '0 4px 10px rgba(0,0,0,0.06)', borderTop: `5px solid ${modoVista === 'IA' ? '#7c3aed' : '#0284c7'}` }}>
-            
+
             {/* PANEL DE OVERRIDE DE PAPEL */}
             <div style={{ backgroundColor: usarPapelAlternativo ? '#fffbeb' : '#f8fafc', border: usarPapelAlternativo ? '2px solid #f59e0b' : '1px solid #cbd5e1', borderRadius: '8px', padding: '12px', marginBottom: '1.2rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
@@ -2151,7 +2160,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                       </select>
                     </div>
                   )}
-                  
+
                   {(() => {
                     const mostrarDoble = esDobleOndaActual || forzarDobleOndaManual;
                     const esSFManual = ondaClaveActual === 'SF' && !mostrarDoble;
@@ -2276,7 +2285,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                     <label style={{ fontSize: '0.78rem', fontWeight: 'bold', display: 'block', marginBottom: '4px' }}>Incluir Orden # (Opcional):</label>
                     <input type="number" placeholder="Ej: 48341" value={forzarOrdenId} onChange={(e) => setForzarOrdenId(e.target.value)} style={{ width: '110px', padding: '8px', borderRadius: '5px', border: '1px solid #cbd5e1' }} />
                   </div>
-                  <button type="button" onClick={ejecutarCerebroIA} disabled={calculandoIA} style={{ padding: '9px 18px', backgroundColor: '#7c3aed', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.92rem' }}>
+                  <button type="button" onClick={() => ejecutarCerebroIA()} disabled={calculandoIA} style={{ padding: '9px 18px', backgroundColor: '#7c3aed', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.92rem' }}>
                     {calculandoIA ? '⏳ Calculando Trim...' : '⚡ Calcular Combinaciones Óptimas'}
                   </button>
                   <button
@@ -2356,13 +2365,11 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                                   {horTramo.texto}{fechaTramo ? ` (Entr. ${fechaTramo})` : ''}
                                 </span>
                               )}
-
-                                {t.incluye_prioritaria && (
-                             <span style={{ marginLeft: '6px', backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #d97706', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
-                               ⭐ Prioridad #{forzarOrdenId}
-                             </span>
-                           )}
-
+                              {t.incluye_prioritaria && (
+                                <span style={{ marginLeft: '6px', backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #d97706', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
+                                  ⭐ Prioridad{forzarOrdenId ? ` #${forzarOrdenId}` : ''}
+                                </span>
+                              )}
                               {t.rescata_huerfana && !t.nivel_adelanto && (
                                 <span style={{ marginLeft: '6px', backgroundColor: '#ccfbf1', color: '#0f766e', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
                                   🛟 Rescate Huérfana
@@ -2443,7 +2450,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                               const cerrado = Number(p.cumplimiento_acum_pct) >= 100;
                               return (
                                 <span key={idx} style={{ marginRight: '14px', color: horP ? horP.color : '#334155' }}>
-                                  - <strong>#{p.numero_orden}</strong> ({p.salidas}×{p.ancho_mm}mm) → {p.planchas_tirada.toLocaleString('es-AR')} pl. (acum. {p.cumplimiento_acum_pct}%)
+                                  • <strong>#{p.numero_orden}</strong> ({p.salidas}×{p.ancho_mm}mm) → {p.planchas_tirada.toLocaleString('es-AR')} pl. (acum. {p.cumplimiento_acum_pct}%)
                                   {p.es_adelanto && (
                                     <strong style={{ marginLeft: '4px', fontSize: '0.76rem' }}>
                                       {cerrado ? `[Cerrado ${p.cumplimiento_acum_pct}%]` : `[Parcial · queda saldo p/su semana]`}
@@ -2469,56 +2476,66 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                   )
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {propuestasIA.map((prop, idx) => (
-                      <div key={idx} style={{ border: '2px solid #e2e8f0', borderRadius: '10px', padding: '12px 14px', backgroundColor: idx === 0 ? '#f0fdf4' : '#fff' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            <span style={{ backgroundColor: '#4c1d95', color: '#fff', padding: '3px 9px', borderRadius: '12px', fontSize: '0.78rem', fontWeight: 'bold' }}>Score IA: {prop.score_ia}/100</span>
-                            {prop.validado_procusto_veces > 0 && (
-                              <span style={{ backgroundColor: '#ede9fe', color: '#5b21b6', border: '1px solid #a78bfa', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
-                                🎓 Validado Procusto (×{prop.validado_procusto_veces})
-                              </span>
-                            )}
-                            {prop.requiere_retroceso_corte && (
-                              <span style={{ backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #f59e0b', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
-                                ✂️ {prop.total_salidas} pl/corte (5 Slitter + Reproceso ×2)
-                              </span>
-                            )}
-                            {prop.incluye_orden_pivote && (
-                              <span style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #38bdf8', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
-                                🔗 Orden Pivote (Cascada)
-                              </span>
-                            )}
-                            <strong style={{ fontSize: '1.05rem', color: '#0f172a' }}>Bobina {prop.ancho_bobina_mm} mm</strong>
-                            <span style={{ color: colorTrim(prop.trim_porcentaje), fontWeight: 'bold', fontSize: '0.9rem' }}>· Trim: {prop.trim_mm} mm ({prop.trim_porcentaje}%)</span>
-                            <span style={{ color: '#0284c7', fontWeight: 'bold', fontSize: '0.9rem' }}>· Corrida: {prop.metros_lineales} mts</span>
-                            {prop.consumo_estimado_kg > 0 && <span style={{ color: '#475569', fontWeight: 'bold', fontSize: '0.85rem' }}>· ~{prop.consumo_estimado_kg} kg</span>}
+                    {propuestasIA.map((prop, idx) => {
+                      const incluyePrior = Boolean(
+                        forzarOrdenId && (prop.pistas || []).some(p => Number(p.numero_orden) === Number(forzarOrdenId))
+                      );
+                      return (
+                        <div key={idx} style={{ border: incluyePrior ? '2px solid #d97706' : '2px solid #e2e8f0', borderRadius: '10px', padding: '12px 14px', backgroundColor: idx === 0 ? '#f0fdf4' : '#fff' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span style={{ backgroundColor: '#4c1d95', color: '#fff', padding: '3px 9px', borderRadius: '12px', fontSize: '0.78rem', fontWeight: 'bold' }}>Score IA: {prop.score_ia}/100</span>
+                              {incluyePrior && (
+                                <span style={{ backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #d97706', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                                  ⭐ Prioridad #{forzarOrdenId}
+                                </span>
+                              )}
+                              {prop.validado_procusto_veces > 0 && (
+                                <span style={{ backgroundColor: '#ede9fe', color: '#5b21b6', border: '1px solid #a78bfa', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                                  🎓 Validado Procusto (×{prop.validado_procusto_veces})
+                                </span>
+                              )}
+                              {prop.requiere_retroceso_corte && (
+                                <span style={{ backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #f59e0b', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                                  ✂️ {prop.total_salidas} pl/corte (5 Slitter + Reproceso ×2)
+                                </span>
+                              )}
+                              {prop.incluye_orden_pivote && (
+                                <span style={{ backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #38bdf8', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                                  🔗 Orden Pivote (Cascada)
+                                </span>
+                              )}
+                              <strong style={{ fontSize: '1.05rem', color: '#0f172a' }}>Bobina {prop.ancho_bobina_mm} mm</strong>
+                              <span style={{ color: colorTrim(prop.trim_porcentaje), fontWeight: 'bold', fontSize: '0.9rem' }}>· Trim: {prop.trim_mm} mm ({prop.trim_porcentaje}%)</span>
+                              <span style={{ color: '#0284c7', fontWeight: 'bold', fontSize: '0.9rem' }}>· Corrida: {prop.metros_lineales} mts</span>
+                              {prop.consumo_estimado_kg > 0 && <span style={{ color: '#475569', fontWeight: 'bold', fontSize: '0.85rem' }}>· ~{prop.consumo_estimado_kg} kg</span>}
+                            </div>
+
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <button type="button" onClick={() => llevarPropuestaAMesaManual(prop)} style={{ padding: '6px 10px', backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #0284c7', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.8rem', cursor: 'pointer' }}>✏️ Retocar en Mesa</button>
+                              <button type="button" onClick={() => aprobarTirada(prop)} style={{ padding: '6px 14px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.82rem', cursor: 'pointer' }}>🚀 Aprobar Tirada</button>
+                            </div>
                           </div>
 
-                          <div style={{ display: 'flex', gap: '6px' }}>
-                            <button type="button" onClick={() => llevarPropuestaAMesaManual(prop)} style={{ padding: '6px 10px', backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #0284c7', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.8rem', cursor: 'pointer' }}>✏️ Retocar en Mesa</button>
-                            <button type="button" onClick={() => aprobarTirada(prop)} style={{ padding: '6px 14px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.82rem', cursor: 'pointer' }}>🚀 Aprobar Tirada</button>
+                          <div style={{ width: '100%', height: '22px', backgroundColor: '#fee2e2', borderRadius: '6px', overflow: 'hidden', display: 'flex', marginBottom: '8px', border: '1px solid #cbd5e1' }}>
+                            {prop.pistas.map((p, iP) => (
+                              <div key={iP} style={{ width: `${(p.ancho_ocupado_mm / prop.ancho_bobina_mm) * 100}%`, backgroundColor: iP === 0 ? '#2563eb' : '#0d9488', color: '#fff', fontSize: '0.74rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRight: '2px solid #fff' }}>
+                                #{p.numero_orden} ({p.salidas}×{p.ancho_mm}mm)
+                              </div>
+                            ))}
+                            <div style={{ flex: 1, fontSize: '0.7rem', color: '#991b1b', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{prop.trim_mm}mm</div>
+                          </div>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px', fontSize: '0.8rem' }}>
+                            {prop.pistas.map((p, iP) => (
+                              <div key={iP} style={{ backgroundColor: '#f8fafc', padding: '6px 10px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                                <strong>OP #{p.numero_orden}</strong> ({p.cliente}) — {p.salidas} salida(s) · <strong>{p.planchas_tirada}</strong> planchas ({p.cumplimiento_pct}% del pedido)
+                              </div>
+                            ))}
                           </div>
                         </div>
-
-                        <div style={{ width: '100%', height: '22px', backgroundColor: '#fee2e2', borderRadius: '6px', overflow: 'hidden', display: 'flex', marginBottom: '8px', border: '1px solid #cbd5e1' }}>
-                          {prop.pistas.map((p, iP) => (
-                            <div key={iP} style={{ width: `${(p.ancho_ocupado_mm / prop.ancho_bobina_mm) * 100}%`, backgroundColor: iP === 0 ? '#2563eb' : '#0d9488', color: '#fff', fontSize: '0.74rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRight: '2px solid #fff' }}>
-                              #{p.numero_orden} ({p.salidas}×{p.ancho_mm}mm)
-                            </div>
-                          ))}
-                          <div style={{ flex: 1, fontSize: '0.7rem', color: '#991b1b', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{prop.trim_mm}mm</div>
-                        </div>
-
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px', fontSize: '0.8rem' }}>
-                          {prop.pistas.map((p, iP) => (
-                            <div key={iP} style={{ backgroundColor: '#f8fafc', padding: '6px 10px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
-                              <strong>OP #{p.numero_orden}</strong> ({p.cliente}) — {p.salidas} salida(s) · <strong>{p.planchas_tirada}</strong> planchas ({p.cumplimiento_pct}% del pedido)
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </>
