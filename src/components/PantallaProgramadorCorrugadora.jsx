@@ -1041,14 +1041,6 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
        if (res.ok) {
         alert(`✅ ${data.mensaje}`);
         setEditandoProgramaId(null);
-        if (!mantenerPapeles) {
-          setUsarPapelAlternativo(false);
-          setMotivoAlternativa('');
-          setPortabobinasManual({ liner_ext: '', onda_1: '', entretapa: '', onda_2: '', onda_refuerzo: '', liner_int: '' });
-          setForzarDobleOndaManual(false);
-          setUsarDualArch(false);
-        }
-
         cargarContexto();
         return true;
       }else {
@@ -2400,7 +2392,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                               {t.sugerir_esquinero && (
                                 <span style={{ marginLeft: '6px', backgroundColor: '#fee2e2', color: '#991b1b', padding: '2px 6px', borderRadius: '8px', fontSize: '0.73rem', fontWeight: 'bold' }}>
                                   🧩 Trim alto: considerar Esquinero
-                                </span>
+                                </span>     
                               )}
                             </div>
 
