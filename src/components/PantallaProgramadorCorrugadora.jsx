@@ -976,7 +976,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
     );
   };
 
-  const aprobarTirada = async (datosTirada) => {
+  const aprobarTirada = async (datosTirada, mantenerPapeles = false) => {
     const claveFinal = datosTirada.clave_material || datosTirada.pistas?.[0]?.clave_material || claveSeleccionada || '';
     const payloadBase = { ...datosTirada, clave_material: claveFinal };
 
@@ -1038,18 +1038,20 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         })
       });
       const data = await res.json();
-      if (res.ok) {
+       if (res.ok) {
         alert(`✅ ${data.mensaje}`);
         setEditandoProgramaId(null);
-        setUsarPapelAlternativo(false);
-        setMotivoAlternativa('');
-        setPortabobinasManual({ liner_ext: '', onda_1: '', entretapa: '', onda_2: '', onda_refuerzo: '', liner_int: '' });
-        setForzarDobleOndaManual(false);
-        setUsarDualArch(false);
+        if (!mantenerPapeles) {
+          setUsarPapelAlternativo(false);
+          setMotivoAlternativa('');
+          setPortabobinasManual({ liner_ext: '', onda_1: '', entretapa: '', onda_2: '', onda_refuerzo: '', liner_int: '' });
+          setForzarDobleOndaManual(false);
+          setUsarDualArch(false);
+        }
 
         cargarContexto();
         return true;
-      } else {
+      }else {
         alert(`❌ Error: ${data.error}`);
         return false;
       }
@@ -2423,7 +2425,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                                 type="button"
                                 disabled={yaAprobado}
                                 onClick={async () => {
-                                  const ok = await aprobarTirada(t);
+                                  const ok = await aprobarTirada(t, true);
                                   if (ok) {
                                     setTramosPlanAprobados(prev => [...prev, t.tramo]);
                                   }
@@ -2838,7 +2840,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                         + Habilitar ({anchoModalTransito} mm)
                       </button>
                     </div>
-                  ))
+                  ))                            
               )}
             </div>
           </div>
