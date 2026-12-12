@@ -252,7 +252,6 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
               <td class="num"><strong>${cortes} x ${salidas}${esReproceso ? ' (×2)' : ''}</strong></td>
               <td class="num col-solic"><strong>${solicitadas > 0 ? solicitadas.toLocaleString('es-AR') : '-'}</strong></td>
               <td class="num">${planchas.toLocaleString('es-AR')}</td>
-              <td class="num">${planchas.toLocaleString('es-AR')}</td>
               <td class="num">${metros.toLocaleString('es-AR')}</td>
               <td class="num">${pIdx === 0 ? (prog.trim_mm || 0) : ''}</td>
             </tr>
