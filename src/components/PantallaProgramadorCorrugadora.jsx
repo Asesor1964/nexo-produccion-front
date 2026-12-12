@@ -23,6 +23,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
   const [ocultarClavesVacias, setOcultarClavesVacias] = useState(true);
   const [ordenesSeleccionadasIA, setOrdenesSeleccionadasIA] = useState([]);
   const [trimMaxPct, setTrimMaxPct] = useState(5.0);
+  const [demasiaPlanchas, setDemasiaPlanchas] = useState(180);
   const [forzarOrdenId, setForzarOrdenId] = useState('');
   const [busquedaPedido, setBusquedaPedido] = useState('');
   const [forzarAnchoBobina, setForzarAnchoBobina] = useState('');
@@ -142,6 +143,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
         gramaje: Number(item.gramaje) || 125,
         tipo_papel: item.tipo_papel || 'EN TRANSITO',
         ancho_mm: anchoDestino
+
       })
     });
     const data = await res.json();
@@ -597,6 +599,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           claves_compatibles: extrasObj,
           anchos_disponibles: anchosActivos,
           trim_maximo_pct: Number(trimMaxPct) || 5.5,
+          demasia_planchas: Number(demasiaPlanchas) || 0,
           forzar_ancho_bobina: forzarAnchoBobina ? Number(forzarAnchoBobina) : null,
           forzar_orden_id: ordenObjetivo ? Number(ordenObjetivo) : null,
           ordenes_seleccionadas: seleccionObj
@@ -1274,6 +1277,7 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
           orden_prioritaria_id: numPrior,
           bobinas: bobinasEnvio,
           trim_maximo_pct: Number(trimMaxPct) || 5.5,
+          demasia_planchas: Number(demasiaPlanchas) || 0,
           gramaje_m2: gramajeEst
         })
       });
@@ -2260,6 +2264,19 @@ export default function PantallaProgramadorCorrugadora({ onIrAStock }) {
                     <label style={{ fontSize: '0.78rem', fontWeight: 'bold', display: 'block', marginBottom: '4px' }}>Trim Máx (%):</label>
                     <input type="number" step="0.5" min="0.5" max="15" value={trimMaxPct} onChange={(e) => setTrimMaxPct(e.target.value)} style={{ width: '85px', padding: '8px', borderRadius: '5px', border: '1px solid #cbd5e1', fontWeight: 'bold' }} />
                   </div>
+                  <div>
+                 <label style={{ fontSize: '0.78rem', fontWeight: 'bold', display: 'block', marginBottom: '4px' }}>+ Set-up/Scrap (pl.):</label>
+                 <input
+                   type="number"
+                   step="10"
+                   min="0"
+                   max="500"
+                   value={demasiaPlanchas}
+                   onChange={(e) => setDemasiaPlanchas(e.target.value)}
+                   title="Planchas extra fijas para absorber scrap de corrugadora y set-up de convertidoras (fuera de la tolerancia %)"
+                   style={{ width: '95px', padding: '8px', borderRadius: '5px', border: '1px solid #cbd5e1', fontWeight: 'bold' }}
+                 />
+               </div>
                   <div>
                     <label style={{ fontSize: '0.78rem', fontWeight: 'bold', display: 'block', marginBottom: '4px' }}>Forzar Bobina (Opcional):</label>
                     <select

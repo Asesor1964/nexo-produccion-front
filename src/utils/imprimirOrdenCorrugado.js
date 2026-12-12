@@ -3,7 +3,7 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
   const tiradas = Array.isArray(tiradasInput) ? tiradasInput : [tiradasInput];
   if (tiradas.length === 0) return;
 
-  const fechaHoy = new Date().toLocaleString('es-AR', {
+  const fechaHoy = new Date().toLocaleString('es-AR', {    
     day: '2-digit',
     month: '2-digit',
     year: '2-digit',
@@ -231,6 +231,7 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
             : `${tirasDobles} tira${tirasDobles > 1 ? 's' : ''} doble${tirasDobles > 1 ? 's' : ''} de ${anchoDoble}mm`;
 
           const planchas = Number(p.planchas_tirada) || cortes * salidas;
+          const solicitadas = Number(p.planchas_necesarias || p.planchas_originales || p.cantidad_pendiente || 0);
           const trazRaw = String(p.trazados ?? '').trim();
           const trazTexto = trazRaw === '' ? '-' : trazRaw === '0' ? 'LISA (0)' : trazRaw.replace(/;\s*/g, ' - ');
           const notaReproceso = esReproceso
@@ -249,6 +250,8 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
               <td class="num"><strong>${p.ancho_mm || 0}</strong></td>
               <td class="center"><strong>${trazTexto}</strong></td>
               <td class="num"><strong>${cortes} x ${salidas}${esReproceso ? ' (×2)' : ''}</strong></td>
+              <td class="num col-solic"><strong>${solicitadas > 0 ? solicitadas.toLocaleString('es-AR') : '-'}</strong></td>
+              <td class="num">${planchas.toLocaleString('es-AR')}</td>
               <td class="num">${planchas.toLocaleString('es-AR')}</td>
               <td class="num">${metros.toLocaleString('es-AR')}</td>
               <td class="num">${pIdx === 0 ? (prog.trim_mm || 0) : ''}</td>
@@ -339,7 +342,8 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
                 <th class="num" style="width:48px;">Ancho</th>
                 <th class="center" style="width:72px;">Trazados</th>
                 <th class="num" style="width:72px;">Cortes</th>
-                <th class="num" style="width:58px;">Planchas</th>
+             <th class="num" style="width:54px;">Solic.</th>
+             <th class="num" style="width:58px;">Planchas</th>
                 <th class="num" style="width:54px;">Metros</th>
                 <th class="num" style="width:44px;">Ref<br/>mm</th>
               </tr>
@@ -437,6 +441,7 @@ export function imprimirOrdenesCorrugado(tiradasInput, stockPapeles = []) {
         .estacion { font-size: 10px; font-weight: bold; }
         .sub { font-size: 10px; color: #333; }
         .num { text-align: right !important; }
+        .col-solic { background: #e2e8f0; font-weight: bold; }
         .center { text-align: center !important; }
         .opciones-chofer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; font-size: 9px; color: #334155; }
         .horarios { display: flex; justify-content: space-between; gap: 16px; margin: 8px 0 4px; font-size: 11px; }
